@@ -8,6 +8,7 @@
 use optimiseur::app::{App, TABS};
 use optimiseur::files::{Family, Item, Twins};
 use optimiseur::gfx::{Gfx, Rect};
+use optimiseur::growth::{Grown, Kind, View};
 use optimiseur::junk::{Found, KINDS};
 use optimiseur::programs::Program;
 use optimiseur::settings::Settings;
@@ -83,6 +84,23 @@ fn show_off(app: &mut App) {
         Twins { items: vec![item(r"D:\Vidéos\Anniversaire.mov", 512, 120, Family::Video), item(r"C:\Utilisateurs\Moi\Bureau\Anniversaire.mov", 512, 119, Family::Video), item(r"C:\Utilisateurs\Moi\Téléchargements\Anniversaire (1).mov", 512, 118, Family::Video)] },
         Twins { items: vec![item(r"D:\Sauvegardes\Photos été.zip", 340, 300, Family::Archive), item(r"C:\Utilisateurs\Moi\Téléchargements\Photos été.zip", 340, 299, Family::Archive)] },
         Twins { items: vec![item(r"D:\Musique\Projet guitare.wav", 87, 12, Family::Other), item(r"D:\Musique\Projet guitare - Copie.wav", 87, 12, Family::Other)] },
+    ]);
+    let grown = |title: &str, detail: &str, mb: u64, kind| Grown { path: app_dir(title), title: title.into(), detail: detail.into(), kind, bytes: mb * MB };
+    let view = |label: &str, text: &str, exact, grown, lost| View { label: label.into(), text: text.into(), exact, grown, lost };
+    let new = vec![
+        grown("Un grand jeu", "Jeu Steam, surtout donnees.pak (9,0 Go)", 21_300, Kind::Game),
+        grown("Vidéos", "Ton dossier, surtout Enregistrement 14.mkv (2,6 Go)", 6_900, Kind::Folder),
+        grown("Discord", "Données de programme", 2_450, Kind::Data),
+        grown("Fichiers temporaires", "Se vident dans Nettoyage", 1_830, Kind::Temp),
+        grown("Mises à jour de Windows", "Dossier de Windows", 1_120, Kind::Windows),
+        grown("Blender", "Programme", 640, Kind::Program),
+        grown("Corbeille", "Se vide dans Nettoyage", 310, Kind::Trash),
+    ];
+    let lost = vec![grown("Téléchargements", "Ton dossier", 4_700, Kind::Folder), grown("Ancien jeu", "Jeu Steam", 2_200, Kind::Game)];
+    app.growth = Some(vec![
+        view("Depuis le 21 déc.", "Depuis le 21 déc. : C: 24 Go de plus, D: 2,4 Go de plus.", true, new.clone(), lost),
+        view("7 jours", "31 Go de fichiers arrivés sur ce PC en 7 jours.", false, new, vec![]),
+        view("30 jours", "58 Go de fichiers arrivés sur ce PC en 30 jours.", false, vec![], vec![]),
     ]);
     let program = |name: &str, maker: &str, mb: u64, date, exe: &str| Program::sample(name, maker, mb * MB, date, app_dir(exe));
     app.programs = Some(vec![
@@ -175,6 +193,20 @@ fn main() {
             }
             "demo" => show_off(&mut app),
             "analyse" => app.begin(),
+            // Va jusqu'au bout de la pesée, et dit ce qu'elle a trouvé.
+            "pesee" => {
+                let start = Instant::now();
+                let mut seen = 0;
+                while app.growth.is_none() && start.elapsed() < Duration::from_secs(300) {
+                    seen = app.growth_hunt.as_ref().map_or(seen, |h| h.reading.seen.load(std::sync::atomic::Ordering::Relaxed));
+                    turn(&mut app, &mut g, 100);
+                }
+                println!("pesée en {:.1} s, {seen} fichiers", start.elapsed().as_secs_f64());
+                for v in app.growth.iter().flatten() {
+                    println!("== {} : {}", v.label, v.text);
+                    v.grown.iter().map(|g| ('+', g)).chain(v.lost.iter().map(|g| ('-', g))).for_each(|(s, g)| println!("{s} {} | {} | {} | {:?} | {}", optimiseur::format::size(g.bytes), g.title, g.detail, g.kind, g.path.display()));
+                }
+            }
             "onglet" => {
                 // Sans relancer de vraie analyse par-dessus la démonstration.
                 app.tab = TABS[n[0] as usize].0;

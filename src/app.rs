@@ -3,6 +3,7 @@
 use crate::base::Bases;
 use crate::files::{self, Family, Item, Reading, Twins, Where};
 use crate::gfx::{Gfx, Rect};
+use crate::growth::{self, Kind, View};
 use crate::junk::{self, Found, Freed, KINDS};
 use crate::programs::{self, Program};
 use crate::settings::Settings;
@@ -29,6 +30,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 pub enum Tab {
     Home,
     Clean,
+    Growth,
     Startup,
     Big,
     Twins,
@@ -36,9 +38,10 @@ pub enum Tab {
     Settings,
 }
 
-pub const TABS: [(Tab, &str, char); 7] = [
+pub const TABS: [(Tab, &str, char); 8] = [
     (Tab::Home, "Accueil", '\u{E80F}'),
     (Tab::Clean, "Nettoyage", '\u{EA99}'),
+    (Tab::Growth, "Ce qui a grossi", '\u{E9D2}'),
     (Tab::Startup, "Démarrage", '\u{E7E8}'),
     (Tab::Big, "Gros fichiers", '\u{E8A5}'),
     (Tab::Twins, "Doublons", '\u{E8C8}'),
@@ -76,6 +79,7 @@ enum Msg {
     Cleaned(Done),
     Startup(Vec<Entry>),
     Switched(Source, String, bool, Result<bool, String>),
+    Growth(Vec<View>),
     Big(Vec<Item>),
     Twins(Vec<Twins>),
     Programs(Vec<Program>, bool),
@@ -133,6 +137,13 @@ pub struct App {
     pub cleaning: Option<Cleaning>,
     pub done: Option<Done>,
 
+    /// Ce qui a grossi, regardé de plusieurs façons.
+    pub growth: Option<Vec<View>>,
+    pub view: usize,
+    pub growth_hunt: Option<Hunt>,
+    /// Recherche arrêtée exprès : ne pas la relancer toute seule.
+    pub paused: bool,
+
     pub startup: Option<Vec<Entry>>,
     /// Bascules envoyées, pas encore confirmées.
     pub switching: Vec<String>,
@@ -187,6 +198,10 @@ impl App {
             scanning: false,
             cleaning: None,
             done: None,
+            growth: None,
+            view: 0,
+            growth_hunt: None,
+            paused: false,
             startup: None,
             switching: Vec::new(),
             big: None,
@@ -297,6 +312,20 @@ impl App {
             send(Msg::Programs(all.clone(), false));
             programs::weigh(&mut all, &AtomicBool::new(false));
             send(Msg::Programs(all, true));
+        });
+    }
+
+    /// Pèse tous les dossiers. Continue même si on change de page.
+    fn hunt_growth(&mut self) {
+        let hunt = Hunt::default();
+        let (stop, reading) = (hunt.stop.clone(), hunt.reading.clone());
+        self.growth_hunt = Some(hunt);
+        self.growth = None;
+        self.paused = false;
+        self.work(move |bases, send| {
+            if let Some(w) = growth::weigh_all(bases, &system::drives(), format::now(), &stop, &reading.seen) {
+                send(Msg::Growth(growth::views(&w, bases)));
+            }
         });
     }
 
@@ -509,6 +538,11 @@ impl App {
                     Err(e) => self.toast(&e, true),
                 }
             }
+            Msg::Growth(all) => {
+                self.growth = Some(all);
+                self.view = 0;
+                self.growth_hunt = None;
+            }
             Msg::Big(all) => {
                 self.big = Some(all);
                 self.big_hunt = None;
@@ -551,6 +585,7 @@ impl App {
         self.ui.forget("défilement");
         match tab {
             Tab::Startup => self.load_startup(),
+            Tab::Growth if self.growth.is_none() && self.growth_hunt.is_none() && !self.paused => self.hunt_growth(),
             Tab::Big if self.big.is_none() && self.big_hunt.is_none() => self.hunt_big(),
             Tab::Programs if self.programs.is_none() => self.load_programs(),
             Tab::Home => self.refresh(),
@@ -604,6 +639,8 @@ impl App {
                 self.refresh();
             }
             (Tab::Big | Tab::Twins, MAIN) => self.recycle(),
+            (Tab::Growth, AGAIN) => self.hunt_growth(),
+            (Tab::Growth, STOP) => (self.growth_hunt, self.paused) = (None, true),
             (Tab::Big, AGAIN) => {
                 self.big = None;
                 self.hunt_big();
@@ -625,6 +662,7 @@ impl App {
 
     fn chip(&mut self, n: u8) {
         match self.tab {
+            Tab::Growth => self.view = n as usize,
             Tab::Big => self.filter = [None, Some(Family::Video), Some(Family::Archive), Some(Family::Other)][n as usize % 4],
             Tab::Programs => {
                 self.sort = [Sort::Size, Sort::Name, Sort::Date][n as usize % 3];
@@ -660,6 +698,20 @@ impl App {
 
     fn side(&mut self, i: usize) {
         match self.tab {
+            Tab::Growth => {
+                let row = self.growth.as_ref().and_then(|v| v.get(self.view)?.grown.get(i)).map(|g| (g.path.clone(), g.kind));
+                match row {
+                    Some((_, Kind::Temp | Kind::Trash)) => self.go(Tab::Clean),
+                    Some((path, _)) => {
+                        // Un fichier se montre dans son dossier, un dossier s'ouvre.
+                        let done = if path.is_dir() { shell::run(&path.display().to_string(), "") } else { Ok(shell::reveal(&path)) };
+                        if let Err(e) = done {
+                            self.toast(&e, true);
+                        }
+                    }
+                    None => {}
+                }
+            }
             Tab::Big => {
                 if let Some(f) = self.big.as_ref().and_then(|all| all.get(i)) {
                     shell::reveal(&f.path);
@@ -693,6 +745,11 @@ impl App {
 }
 
 impl App {
+    /// Un compteur ou une barre avance à l'écran.
+    fn is_working(&self) -> bool {
+        self.cleaning.is_some() || self.big_hunt.is_some() || self.twin_hunt.is_some() || (self.growth_hunt.is_some() && self.tab == Tab::Growth)
+    }
+
     pub fn scroll_to(&mut self, y: f32) {
         let (view, whole) = self.extent;
         let y = y.clamp(0.0, (whole - view).max(0.0));
@@ -753,7 +810,7 @@ impl Screen for App {
         if let Some(c) = &self.cleaning {
             c.stop.store(true, Ordering::Relaxed);
         }
-        (self.big_hunt, self.twin_hunt) = (None, None);
+        (self.big_hunt, self.twin_hunt, self.growth_hunt) = (None, None, None);
         if let Some((at, maximized)) = place {
             (self.s.window, self.s.maximized) = (Some(at), maximized);
         }
@@ -780,7 +837,7 @@ impl Screen for App {
         let now = self.now();
         let toast = self.toast.as_ref().map(|t| t.until - now);
         let refresh = (self.active && self.tab == Tab::Home).then_some(self.refreshed + 5.0 - now);
-        let work = (self.cleaning.is_some() || self.big_hunt.is_some() || self.twin_hunt.is_some()).then_some(0.1);
+        let work = self.is_working().then_some(0.1);
         [toast, refresh, work].into_iter().flatten().reduce(f64::min).map(|s| s.max(0.02))
     }
 
@@ -793,7 +850,7 @@ impl Screen for App {
         if self.active && self.tab == Tab::Home && now >= self.refreshed + 5.0 {
             self.refresh();
         }
-        if self.cleaning.is_some() || self.big_hunt.is_some() || self.twin_hunt.is_some() {
+        if self.is_working() {
             self.redraw();
         }
     }
@@ -876,6 +933,7 @@ impl Screen for App {
                 Tab::Startup => self.load_startup(),
                 Tab::Programs => self.load_programs(),
                 Tab::Twins if self.twins.is_none() => {}
+                Tab::Growth if self.growth_hunt.is_some() => {}
                 _ => self.button(AGAIN),
             },
             VK_DOWN => self.scroll_to(at + 60.0),
@@ -884,7 +942,7 @@ impl Screen for App {
             VK_PRIOR => self.scroll_to(at - view * 0.9),
             VK_HOME => self.scroll_to(0.0),
             VK_END => self.scroll_to(f32::MAX),
-            _ if ctrl && (0x31..0x38).contains(&vk) => self.go(TABS[vk as usize - 0x31].0),
+            _ if ctrl && (0x31..0x39).contains(&vk) => self.go(TABS[vk as usize - 0x31].0),
             _ => return false,
         }
         self.redraw();

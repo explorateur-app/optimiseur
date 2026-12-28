@@ -97,7 +97,7 @@ impl Where {
 }
 
 /// Emplacements ajoutés par NordLocker, Google Drive… : les lire les téléchargerait.
-fn vaults() -> Vec<PathBuf> {
+pub fn vaults() -> Vec<PathBuf> {
     let user = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
     let Ok(spaces) = user.open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace") else { return Vec::new() };
     let target = |id: String| {

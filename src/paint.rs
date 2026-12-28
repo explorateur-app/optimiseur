@@ -1,9 +1,10 @@
-//! Dessin de la fenêtre et des sept pages.
+//! Dessin de la fenêtre et des pages.
 
 use crate::app::{AGAIN, App, MAIN, SITE, SPARE, STOP, Sort, TABS, Tab};
 use crate::files::{Family, Item};
 use crate::format::{self, count, plural, size};
 use crate::gfx::{Align, Color, Font, Gfx, Rect, Shade, rgb};
+use crate::growth::{Grown, Kind};
 use crate::junk::KINDS;
 use crate::system::Fix;
 use crate::theme::{ACCENTS, Mode, system_accent};
@@ -157,9 +158,12 @@ impl App {
         g.push_clip(body);
         let from = body.y - g.snap(at);
         let area = Rect::new(x, from + 2.0, w, body.h);
+        // Les pages vides se centrent dessus : la bonne hauteur dès le premier dessin.
+        self.extent.0 = body.h;
         let end = match self.tab {
             Tab::Home => self.paint_home(g, area),
             Tab::Clean => self.paint_clean(g, area),
+            Tab::Growth => self.paint_growth(g, area),
             Tab::Startup => self.paint_startup(g, area),
             Tab::Big => self.paint_big(g, area),
             Tab::Twins => self.paint_twins(g, area),
@@ -197,6 +201,10 @@ impl App {
         match self.tab {
             Tab::Home => plain("Accueil", "Ce qui encombre ce PC, et ce qui le ralentit vraiment."),
             Tab::Clean => plain("Nettoyage", "Tes documents, tes photos, tes mots de passe et tes jeux ne sont jamais touchés."),
+            Tab::Growth => {
+                let view = self.growth.as_ref().and_then(|v| v.get(self.view));
+                Head { title: "Ce qui a grossi", detail: view.map_or_else(|| "Les dossiers qui ont pris de la place, le plus gros d'abord.".into(), |v| v.text.clone()), chips: view.is_some() }
+            }
             Tab::Startup => {
                 let on: Vec<_> = self.startup.iter().flatten().filter(|e| e.on).collect();
                 let memory: u64 = on.iter().map(|e| e.memory).sum();
@@ -222,6 +230,7 @@ impl App {
     fn paint_actions(&mut self, g: &mut Gfx, line: &mut Rect) {
         let again = match self.tab {
             Tab::Clean => !self.scanning && self.cleaning.is_none(),
+            Tab::Growth => self.growth_hunt.is_none() && self.growth.is_some(),
             Tab::Big => self.big_hunt.is_none() && self.big.is_some(),
             Tab::Twins => self.twin_hunt.is_none() && self.twins.is_some(),
             _ => return,
@@ -234,7 +243,9 @@ impl App {
     }
 
     fn paint_chips(&mut self, g: &mut Gfx, x: f32, y: f32) {
+        let views: Vec<String> = self.growth.iter().flatten().map(|v| v.label.clone()).collect();
         let all: Vec<(&str, bool)> = match self.tab {
+            Tab::Growth => views.iter().enumerate().map(|(i, l)| (l.as_str(), self.view == i)).collect(),
             Tab::Big => [("Tout", None), ("Vidéos", Some(Family::Video)), ("Archives et installeurs", Some(Family::Archive)), ("Autres", Some(Family::Other))].into_iter().map(|(l, f)| (l, self.filter == f)).collect(),
             _ => [("Les plus lourdes", Sort::Size), ("Par nom", Sort::Name), ("Les plus récentes", Sort::Date)].into_iter().map(|(l, s)| (l, self.sort == s)).collect(),
         };
@@ -637,6 +648,77 @@ impl App {
         let text = Rect::new(line.x + 92.0, line.y, line.w - 92.0 - 190.0, line.h);
         self.two_lines(g, text, &name(&item.path), &folder(&item.path), t.faint);
         g.text(note, Rect::new(line.right() - 250.0, line.y, 110.0, line.h), Font::Caption, t.faint, Align::Right);
+    }
+
+    /// Dossiers, avec ce que chacun a pris ou rendu.
+    fn paint_grown(&mut self, g: &mut Gfx, r: Rect, all: &[Grown], up: bool) -> f32 {
+        let t = self.ui.t;
+        let most = all.iter().map(|g| g.bytes).max().unwrap_or(1) as f32;
+        let mut y = r.y;
+        self.card(g, Rect::new(r.x, y, r.w, 56.0 * all.len() as f32));
+        for (i, item) in all.iter().enumerate() {
+            let line = Rect::new(r.x, y, r.w, 56.0);
+            y += 56.0;
+            if !self.ui.shows(line) {
+                continue;
+            }
+            if i > 0 {
+                g.hline(line.x + 16.0, line.y, line.w - 32.0, t.line);
+            }
+            let (glyph, color) = match item.kind {
+                Kind::Game => ('\u{E7FC}', 0xBD93FF),
+                Kind::Program => ('\u{ECAA}', 0x45B8FF),
+                Kind::Data => ('\u{E74C}', 0x5FC9D8),
+                Kind::Windows => ('\u{E770}', 0x8B9BFF),
+                Kind::Temp => ('\u{EA99}', 0x3DD6A3),
+                Kind::Trash => ('\u{E74D}', 0x3DD6A3),
+                Kind::Folder => ('\u{E8B7}', 0xFFB84D),
+            };
+            self.tile(g, line.x + 16.0, line.cy(), glyph, color);
+            let c = if up { t.accent } else { t.good };
+            let bar = Rect::new(line.right() - 250.0, line.cy() - 3.0, 100.0, 6.0);
+            self.ui.meter(g, bar, (item.bytes as f32 / most).max(0.02), c.alpha(0.75), c);
+            let amount = format!("{} {}", if up { '+' } else { '−' }, size(item.bytes));
+            g.text(&amount, Rect::new(line.right() - 144.0, line.y, 88.0, line.h), Font::Strong, if up { t.text } else { t.good }, Align::Right);
+            self.two_lines(g, Rect::new(line.x + 64.0, line.y, line.w - 64.0 - 264.0, line.h), &item.title, &item.detail, t.soft);
+            if up {
+                let glyph = if matches!(item.kind, Kind::Temp | Kind::Trash) { '\u{EA99}' } else { '\u{E838}' };
+                self.ui.icon_button(g, Rect::new(line.right() - 44.0, line.cy() - 15.0, 30.0, 30.0), glyph, Act::Side(i), true, false);
+            }
+        }
+        y
+    }
+
+    fn paint_growth(&mut self, g: &mut Gfx, r: Rect) -> f32 {
+        let t = self.ui.t;
+        if let Some(h) = &self.growth_hunt {
+            let seen = h.reading.seen.load(Relaxed);
+            let y = self.waiting(g, r, "Pesée de tous les dossiers", &format!("{} regardés. Ça peut prendre quelques minutes, fais autre chose en attendant.", plural(seen as usize, "fichier", "fichiers")), None);
+            let w = self.ui.button_width(g, None, "Arrêter").max(120.0);
+            self.ui.button(g, Rect::new(r.cx() - w / 2.0, y, w, 36.0), None, "Arrêter", Act::Button(STOP), Tone::Plain);
+            return y + 56.0;
+        }
+        let Some(all) = self.growth.take() else {
+            let text = "Un disque qui se remplit tout seul ? Je pèse chaque dossier et je te dis lesquels ont pris de la place. Rien n'est effacé.";
+            return self.empty(g, r, '\u{E9D2}', t.accent, "Qu'est-ce qui a grossi ?", text, Some(("Peser les dossiers", AGAIN, Tone::Accent)));
+        };
+        let end = match all.get(self.view) {
+            Some(v) if !v.grown.is_empty() || !v.lost.is_empty() => {
+                let mut y = r.y;
+                if !v.grown.is_empty() {
+                    y = self.paint_grown(g, Rect { y, ..r }, &v.grown, true) + 16.0;
+                }
+                if !v.lost.is_empty() {
+                    g.text("Ce qui a fondu", Rect::new(r.x + 4.0, y, r.w, 28.0), Font::Strong, t.text, Align::Left);
+                    y = self.paint_grown(g, Rect { y: y + 34.0, ..r }, &v.lost, false) + 16.0;
+                }
+                let note = if v.exact { "Différence entre deux pesées. Les changements de moins de 50 Mo ne sont pas montrés." } else { "Fichiers arrivés, même s'ils en remplacent d'autres. À ta prochaine visite, tu verras aussi la vraie différence avec aujourd'hui." };
+                y + g.paragraph(&utf16(note), Rect::new(r.x + 4.0, y, r.w - 8.0, 60.0), Font::Small, t.faint, Align::Left)
+            }
+            _ => self.empty(g, r, '\u{E73E}', t.good, "Rien n'a vraiment grossi", "Aucun dossier n'a pris plus de 50 Mo.", None),
+        };
+        self.growth = Some(all);
+        end
     }
 
     fn paint_big(&mut self, g: &mut Gfx, r: Rect) -> f32 {

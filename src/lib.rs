@@ -8,6 +8,7 @@ pub mod disk;
 pub mod files;
 pub mod format;
 pub mod gfx;
+pub mod growth;
 pub mod integration;
 pub mod junk;
 pub mod paint;

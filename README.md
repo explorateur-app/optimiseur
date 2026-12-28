@@ -9,6 +9,7 @@ Un nettoyeur gratuit pour Windows 10 et 11, écrit en Rust. Il montre tout avant
 ## Ce qu'il fait
 
 - **Nettoyage** : fichiers temporaires, caches des navigateurs et des logiciels, rapports de plantage, restes de mises à jour de Windows. En option : corbeille, caches de jeux et de développement.
+- **Ce qui a grossi** : pèse tous les dossiers et nomme ceux qui ont pris de la place depuis 7 jours, 30 jours ou la pesée précédente.
 - **Démarrage** : coupe ou rallume ce qui se lance avec Windows, avec la mémoire que ça prend.
 - **Gros fichiers** de plus de 100 Mo et **doublons** de plus de 1 Mo, comparés par leur contenu.
 - **Applications** triées par taille, avec leur désinstallation.
