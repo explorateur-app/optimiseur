@@ -1,0 +1,240 @@
+//! Pilote l'optimiseur en mémoire, sans fenêtre, et enregistre des captures.
+//!
+//! `essai <dossier des captures> <étape>…`, par exemple :
+//! `taille:1080,720 demo onglet:1 attends:300 clic:400,200 photo:nettoyage`
+//!
+//! `OPTIMISEUR_RACINE=<dossier>` : travaille sur un faux PC contenu dans ce dossier.
+
+use optimiseur::app::{App, TABS};
+use optimiseur::files::{Family, Item, Twins};
+use optimiseur::gfx::{Gfx, Rect};
+use optimiseur::junk::{Found, KINDS};
+use optimiseur::programs::Program;
+use optimiseur::settings::Settings;
+use optimiseur::setup::{self, Page, Setup};
+use optimiseur::startup::{Entry, Source};
+use optimiseur::system::{Drive, Fix, Hungry, Memory, Tip};
+use optimiseur::theme::Mode;
+use optimiseur::wake::Waker;
+use optimiseur::window::{Ask, Screen};
+use std::time::{Duration, Instant};
+
+const MB: u64 = 1 << 20;
+
+/// `ECHELLE=2` donne des captures deux fois plus fines.
+fn scale() -> f32 {
+    std::env::var("ECHELLE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.25)
+}
+
+fn px(v: f32) -> u32 {
+    (v * scale()).round() as u32
+}
+
+/// Un PC inventé, pour les captures publiques.
+fn show_off(app: &mut App) {
+    let drive = |letter, total: u64, free: u64, system| Drive { letter, name: String::new(), total: total << 30, free: free << 30, system, local: true, spins: false };
+    let app_dir = |p: &str| std::path::PathBuf::from(format!(r"C:\{p}"));
+    let hungry = |name: &str, exe: &str, mb: u64| Hungry { name: name.into(), path: app_dir(exe), memory: mb * MB };
+    app.state = Some(Box::new(optimiseur::app::State {
+        drives: vec![drive('C', 476, 61, true), drive('D', 931, 402, false)],
+        memory: Memory { total: 16 << 30, used: 11 << 30 },
+        hungry: vec![
+            hungry("Google Chrome", r"Program Files\Google\Chrome\Application\chrome.exe", 2380),
+            hungry("Discord", r"demo\discord.exe", 790),
+            hungry("Explorateur Windows", r"Windows\explorer.exe", 410),
+            hungry("Steam", r"demo\steam.exe", 355),
+            hungry("Bloc-notes", r"Windows\notepad.exe", 120),
+            hungry("Paramètres", r"Windows\ImmersiveControlPanel\SystemSettings.exe", 96),
+        ],
+        tips: vec![
+            Tip { glyph: '\u{E7F4}', title: "Ton écran est à 60 Hz, il sait faire 144 Hz".into(), detail: "L'image sera bien plus fluide, sans rien coûter.".into(), bad: true, fix: Fix::Settings(""), label: "Régler" },
+            Tip { glyph: '\u{E777}', title: "Pas redémarré depuis 12 jours".into(), detail: "« Éteindre » ne suffit pas : choisis « Redémarrer » dans le menu Démarrer.".into(), bad: true, fix: Fix::None, label: "" },
+        ],
+        busy: KINDS.iter().map(|k| k.id == "discord").collect(),
+    }));
+    let sizes = [("temporaires", 3240), ("chrome", 1890), ("edge", 412), ("discord", 655), ("vscode", 380), ("steam", 298), ("rapports", 164), ("miseajour", 2210), ("windows", 0), ("ecransbleus", 1130), ("corbeille", 5320), ("graphismes", 1480)];
+    app.found = KINDS.iter().map(|k| Some(sizes.iter().find(|s| s.0 == k.id).map_or(Found::default(), |s| Found { bytes: s.1 * MB, files: s.1 * 3, hidden: s.1 == 0 }))).collect();
+    app.scanning = false;
+    app.s.freed = 34 << 30;
+    app.s.last = optimiseur::format::now() - 9 * optimiseur::format::DAY;
+    let entry = |title: &str, maker: &str, exe: &str, on, mb: u64, source, keep| Entry { source, id: title.into(), title: title.into(), maker: maker.into(), exe: Some(app_dir(exe)), on, memory: mb * MB, keep };
+    app.startup = Some(vec![
+        entry("Discord", "Discord Inc.", r"demo\discord.exe", true, 790, Source::User, false),
+        entry("Steam", "Valve Corporation", r"demo\steam.exe", true, 355, Source::User, false),
+        entry("Microsoft Edge", "Microsoft Corporation", r"Program Files (x86)\Microsoft\Edge\Application\msedge.exe", true, 210, Source::User, false),
+        entry("Sécurité Windows", "Microsoft Corporation", r"Windows\System32\SecurityHealthSystray.exe", true, 9, Source::Machine, true),
+        entry("Pilote audio", "Realtek", r"demo\audio.exe", true, 24, Source::Machine, false),
+        entry("Spotify", "Spotify AB", r"demo\spotify.exe", false, 0, Source::User, false),
+    ]);
+    let now = optimiseur::format::now();
+    let item = |path: &str, mb: u64, days: i64, family| Item { path: path.into(), size: mb * MB, modified: now - days * optimiseur::format::DAY, family };
+    app.big = Some(vec![
+        item(r"D:\Vidéos\Vacances 2025 montage final.mp4", 8900, 210, Family::Video),
+        item(r"C:\Utilisateurs\Moi\Téléchargements\Windows11.iso", 6300, 95, Family::Archive),
+        item(r"D:\Sauvegardes\Ancien téléphone.zip", 4100, 700, Family::Archive),
+        item(r"C:\Utilisateurs\Moi\Vidéos\Enregistrement 14.mkv", 2700, 31, Family::Video),
+        item(r"C:\Utilisateurs\Moi\Téléchargements\jeu-demo-setup.exe", 1900, 400, Family::Archive),
+        item(r"D:\Musique\Projet guitare.wav", 870, 12, Family::Other),
+        item(r"C:\Utilisateurs\Moi\Documents\Base photos.db", 640, 3, Family::Other),
+        item(r"D:\Vidéos\Anniversaire.mov", 512, 120, Family::Video),
+        item(r"C:\Utilisateurs\Moi\Téléchargements\pilotes-graphiques.exe", 480, 60, Family::Archive),
+    ]);
+    app.twins = Some(vec![
+        Twins { items: vec![item(r"D:\Vidéos\Anniversaire.mov", 512, 120, Family::Video), item(r"C:\Utilisateurs\Moi\Bureau\Anniversaire.mov", 512, 119, Family::Video), item(r"C:\Utilisateurs\Moi\Téléchargements\Anniversaire (1).mov", 512, 118, Family::Video)] },
+        Twins { items: vec![item(r"D:\Sauvegardes\Photos été.zip", 340, 300, Family::Archive), item(r"C:\Utilisateurs\Moi\Téléchargements\Photos été.zip", 340, 299, Family::Archive)] },
+        Twins { items: vec![item(r"D:\Musique\Projet guitare.wav", 87, 12, Family::Other), item(r"D:\Musique\Projet guitare - Copie.wav", 87, 12, Family::Other)] },
+    ]);
+    let program = |name: &str, maker: &str, mb: u64, date, exe: &str| Program::sample(name, maker, mb * MB, date, app_dir(exe));
+    app.programs = Some(vec![
+        program("Un grand jeu", "Studio d'exemple", 87_400, 20260914, r"demo\jeu.exe"),
+        program("Blender", "Blender Foundation", 1_240, 20261102, r"demo\blender.exe"),
+        program("Google Chrome", "Google LLC", 690, 20261218, r"Program Files\Google\Chrome\Application\chrome.exe"),
+        program("Microsoft Edge", "Microsoft Corporation", 655, 20261220, r"Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
+        program("Discord", "Discord Inc.", 480, 20260803, r"demo\discord.exe"),
+        program("VLC media player", "VideoLAN", 172, 20260211, r"demo\vlc.exe"),
+        program("7-Zip", "Igor Pavlov", 6, 20260110, r"demo\7z.exe"),
+    ]);
+    app.weighed = true;
+    app.redraw();
+}
+
+/// Rectangle élargi à des pixels entiers, comme le fait la fenêtre.
+fn whole(r: Rect, app: &App) -> Rect {
+    let (x, y) = ((r.x * scale()).floor() / scale(), (r.y * scale()).floor() / scale());
+    let r = Rect::new(x, y, (r.right() * scale()).ceil() / scale() - x, (r.bottom() * scale()).ceil() / scale() - y);
+    r.clip(&Rect::new(0.0, 0.0, app.size.0, app.size.1))
+}
+
+/// Vit et dessine pendant `ms`, en ne repeignant que ce qui a changé, comme la fenêtre.
+fn turn(app: &mut App, g: &mut Gfx, ms: u64) {
+    let end = Instant::now() + Duration::from_millis(ms);
+    loop {
+        app.woken();
+        app.tick();
+        if let Some(r) = app.ui.dirty() {
+            app.paint(g, whole(r, app));
+        }
+        app.asks.drain(..).filter(|a| *a != Ask::Theme).for_each(|a| println!("demande : {a:?}"));
+        if Instant::now() > end {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(4));
+    }
+}
+
+/// Dessine une page de l'installation.
+fn pose(out: &str, name: &str, mode: Mode) {
+    let page = match name {
+        "choisir" => Page::Choose,
+        "travail" => Page::Working,
+        "fait" => Page::Done,
+        "retirer" => Page::Remove,
+        "retire" => Page::Removed,
+        _ => Page::Failed("Le disque est plein.".into()),
+    };
+    let mut s = Setup::new(matches!(page, Page::Remove | Page::Removed), Waker::default(), true);
+    s.page = page;
+    s.mode = mode;
+    s.restyle();
+    let mut g = Gfx::offscreen(px(setup::SIZE.0), px(setup::SIZE.1), scale()).unwrap();
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(1500) {
+        s.woken();
+        if s.ui.dirty().is_some() {
+            s.paint(&mut g, Rect::default());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Le total du PC inventé, comme dans les autres captures publiques.
+    s.found = Some(8650 * MB);
+    s.paint(&mut g, Rect::default());
+    g.save_png(&format!("{out}\\pose-{name}.png")).unwrap();
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (out, steps) = args.split_first().expect("dossier des captures");
+    optimiseur::shell::start_com();
+    let mut settings = Settings::load();
+    if let Some(t) = steps.iter().find_map(|s| s.strip_prefix("theme:")) {
+        settings.mode = if t == "clair" { Mode::Light } else { Mode::Dark };
+    }
+    let start = Instant::now();
+    let mut app = App::new(settings, Waker::default(), !steps.iter().any(|s| s == "anime"));
+    let mut g = Gfx::offscreen(px(app.size.0), px(app.size.1), scale()).unwrap();
+    turn(&mut app, &mut g, 0);
+    println!("premier dessin : {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
+    for step in steps {
+        let (what, value) = step.split_once(':').unwrap_or((step, ""));
+        let n: Vec<f32> = value.split(',').filter_map(|v| v.parse().ok()).collect();
+        match what {
+            "taille" => {
+                app.size = (n[0], n[1]);
+                g = Gfx::offscreen(px(n[0]), px(n[1]), scale()).unwrap();
+                app.lost_graphics();
+            }
+            "demo" => show_off(&mut app),
+            "analyse" => app.begin(),
+            "onglet" => {
+                // Sans relancer de vraie analyse par-dessus la démonstration.
+                app.tab = TABS[n[0] as usize].0;
+                app.redraw();
+            }
+            "va" => app.go(TABS[n[0] as usize].0),
+            "attends" => turn(&mut app, &mut g, value.parse().unwrap()),
+            "clic" => {
+                app.mouse_move(n[0], n[1]);
+                app.mouse_down(n[0], n[1]);
+                turn(&mut app, &mut g, 0);
+                app.mouse_up(n[0], n[1]);
+            }
+            "bouge" => app.mouse_move(n[0], n[1]),
+            "molette" => app.wheel(n[0]),
+            "etat" => {
+                let found: Vec<_> = KINDS.iter().zip(&app.found).filter_map(|(k, f)| f.filter(|f| f.bytes > 0 || f.hidden).map(|f| format!("{} {}", k.id, optimiseur::format::size(f.bytes)))).collect();
+                println!("{:?} · analyse {} · {} · message {:?} · bilan {:?}", app.tab, app.scanning, found.join(", "), app.toast.as_ref().map(|t| &t.text), app.done.as_ref().map(|d| (d.freed, d.skipped, d.refused)));
+            }
+            "pose" => pose(out, value, app.s.mode),
+            "photo" => g.save_png(&format!("{out}\\{value}.png")).unwrap(),
+            // Repeindre par morceaux doit donner la même image que tout repeindre.
+            "traces" => {
+                let before = g.pixels();
+                let now = app.ui.now;
+                app.paint_at(&mut g, Rect::new(0.0, 0.0, app.size.0, app.size.1), now);
+                let after = g.pixels();
+                let bad = before.chunks_exact(4).zip(after.chunks_exact(4)).filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 6)).count();
+                println!("traces {value} : {bad} pixels");
+            }
+            // Au repos, plus rien ne doit demander à être repeint.
+            "repos" => {
+                let mut n = 0;
+                let end = Instant::now() + Duration::from_millis(600);
+                while Instant::now() < end {
+                    app.woken();
+                    app.tick();
+                    if let Some(r) = app.ui.dirty() {
+                        n += 1;
+                        app.paint(&mut g, whole(r, &app));
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                println!("repos {value} : {n} dessins, prochaine échéance {:?}", app.next_tick());
+            }
+            "chrono" => {
+                let all = Rect::new(0.0, 0.0, app.size.0, app.size.1);
+                let mut t: Vec<f64> = (0..40)
+                    .map(|_| {
+                        let s = Instant::now();
+                        app.paint(&mut g, all);
+                        s.elapsed().as_secs_f64() * 1000.0
+                    })
+                    .collect();
+                t.sort_by(f64::total_cmp);
+                println!("dessin complet {value} : médiane {:.1} ms, pire {:.1} ms", t[20], t[39]);
+            }
+            "anime" | "theme" => {}
+            _ => panic!("étape inconnue : {step}"),
+        }
+        turn(&mut app, &mut g, 0);
+    }
+}
