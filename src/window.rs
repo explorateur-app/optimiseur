@@ -175,7 +175,8 @@ impl Host {
             self.screen.redraw();
         }
         unsafe {
-            if let Some(r) = self.screen.ui().dirty() {
+            // Réduite, elle ne dessine rien : redemander une image tournerait sans fin.
+            if let Some(r) = self.screen.ui().dirty().filter(|_| !IsIconic(self.h).as_bool()) {
                 let _ = InvalidateRect(Some(self.h), Some(&pixels(r, self.scale)), false);
             }
             match self.screen.next_tick() {
