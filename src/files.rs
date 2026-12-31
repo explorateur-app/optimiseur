@@ -177,19 +177,19 @@ impl Twins {
     }
 }
 
-struct Sha(BCRYPT_HASH_HANDLE);
+pub(crate) struct Sha(BCRYPT_HASH_HANDLE);
 
 impl Sha {
-    fn new() -> Option<Sha> {
+    pub(crate) fn new() -> Option<Sha> {
         let mut h = BCRYPT_HASH_HANDLE::default();
         unsafe { BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &mut h, None, None, 0).is_ok().then_some(Sha(h)) }
     }
 
-    fn feed(&self, data: &[u8]) -> bool {
+    pub(crate) fn feed(&self, data: &[u8]) -> bool {
         unsafe { BCryptHashData(self.0, data, 0).is_ok() }
     }
 
-    fn end(self) -> Option<[u8; 32]> {
+    pub(crate) fn end(self) -> Option<[u8; 32]> {
         let mut out = [0; 32];
         unsafe { BCryptFinishHash(self.0, &mut out, 0).is_ok().then_some(out) }
     }

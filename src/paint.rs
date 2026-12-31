@@ -1,6 +1,6 @@
 //! Dessin de la fenêtre et des pages.
 
-use crate::app::{AGAIN, App, MAIN, SITE, SPARE, STOP, Sort, TABS, Tab};
+use crate::app::{AGAIN, App, MAIN, SITE, SPARE, STOP, Sort, TABS, Tab, WINDOWS};
 use crate::files::{Family, Item};
 use crate::format::{self, count, plural, size};
 use crate::gfx::{Align, Color, Font, Gfx, Rect, Shade, rgb};
@@ -19,7 +19,7 @@ const PAD: f32 = 28.0;
 /// Au-delà, les lignes deviennent trop longues à suivre des yeux.
 const WIDEST: f32 = 980.0;
 
-fn utf16(s: &str) -> Vec<u16> {
+pub(crate) fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
@@ -128,6 +128,7 @@ impl App {
     fn side_note(&self, tab: Tab) -> Option<String> {
         match tab {
             Tab::Clean if !self.scanning => Some(self.safe_bytes()).filter(|b| *b > 50 << 20).map(size),
+            Tab::Guard => self.guard_note(),
             Tab::Startup => self.startup.as_ref().map(|all| all.iter().filter(|e| e.on).count().to_string()),
             _ => None,
         }
@@ -163,6 +164,7 @@ impl App {
         let end = match self.tab {
             Tab::Home => self.paint_home(g, area),
             Tab::Clean => self.paint_clean(g, area),
+            Tab::Guard => self.paint_guard(g, area),
             Tab::Growth => self.paint_growth(g, area),
             Tab::Startup => self.paint_startup(g, area),
             Tab::Big => self.paint_big(g, area),
@@ -201,6 +203,7 @@ impl App {
         match self.tab {
             Tab::Home => plain("Accueil", "Ce qui encombre ce PC, et ce qui le ralentit vraiment."),
             Tab::Clean => plain("Nettoyage", "Tes documents, tes photos, tes mots de passe et tes jeux ne sont jamais touchés."),
+            Tab::Guard => Head { title: "Sécurité", detail: self.guard_head(), chips: self.secure.vault || !self.secure.held.is_empty() },
             Tab::Growth => {
                 let view = self.growth.as_ref().and_then(|v| v.get(self.view));
                 Head { title: "Ce qui a grossi", detail: view.map_or_else(|| "Les dossiers qui ont pris de la place, le plus gros d'abord.".into(), |v| v.text.clone()), chips: view.is_some() }
@@ -244,7 +247,9 @@ impl App {
 
     fn paint_chips(&mut self, g: &mut Gfx, x: f32, y: f32) {
         let views: Vec<String> = self.growth.iter().flatten().map(|v| v.label.clone()).collect();
+        let guard = self.guard_chips();
         let all: Vec<(&str, bool)> = match self.tab {
+            Tab::Guard => guard.iter().map(|(l, on)| (l.as_str(), *on)).collect(),
             Tab::Growth => views.iter().enumerate().map(|(i, l)| (l.as_str(), self.view == i)).collect(),
             Tab::Big => [("Tout", None), ("Vidéos", Some(Family::Video)), ("Archives et installeurs", Some(Family::Archive)), ("Autres", Some(Family::Other))].into_iter().map(|(l, f)| (l, self.filter == f)).collect(),
             _ => [("Les plus lourdes", Sort::Size), ("Par nom", Sort::Name), ("Les plus récentes", Sort::Date)].into_iter().map(|(l, s)| (l, self.sort == s)).collect(),
@@ -257,7 +262,7 @@ impl App {
 
     // ------------------------------------------------ éléments communs
 
-    fn card(&self, g: &Gfx, r: Rect) {
+    pub(crate) fn card(&self, g: &Gfx, r: Rect) {
         let t = self.ui.t;
         if self.ui.shows(r) {
             g.round(r, 12.0, t.field);
@@ -266,7 +271,7 @@ impl App {
     }
 
     /// Ligne d'une liste : le fond au survol, et le trait qui la sépare de la précédente.
-    fn row_back(&mut self, g: &Gfx, r: Rect, act: Act, first: bool, live: bool) {
+    pub(crate) fn row_back(&mut self, g: &Gfx, r: Rect, act: Act, first: bool, live: bool) {
         let t = self.ui.t;
         if live {
             self.ui.zone_as(r, act, Cursor::Hand);
@@ -279,7 +284,7 @@ impl App {
     }
 
     /// Deux lignes de texte, l'une sous l'autre.
-    fn two_lines(&self, g: &mut Gfx, r: Rect, title: &str, detail: &str, color: Color) {
+    pub(crate) fn two_lines(&self, g: &mut Gfx, r: Rect, title: &str, detail: &str, color: Color) {
         let t = self.ui.t;
         if detail.is_empty() {
             return g.text(title, r, Font::Strong, t.text, Align::Left);
@@ -290,7 +295,7 @@ impl App {
     }
 
     /// Pastille colorée avec un symbole.
-    fn tile(&self, g: &mut Gfx, x: f32, y: f32, glyph: char, color: u32) {
+    pub(crate) fn tile(&self, g: &mut Gfx, x: f32, y: f32, glyph: char, color: u32) {
         let c = self.ui.t.tint(color);
         g.round(Rect::new(x, y - 17.0, 34.0, 34.0), 9.0, c.alpha(0.16));
         g.icon(glyph, x + 17.0, y, Font::Icon, c);
@@ -306,7 +311,7 @@ impl App {
     }
 
     /// Page vide : un symbole, une phrase, et parfois un bouton.
-    fn empty(&mut self, g: &mut Gfx, r: Rect, glyph: char, color: Color, title: &str, detail: &str, button: Option<(&str, u8, Tone)>) -> f32 {
+    pub(crate) fn empty(&mut self, g: &mut Gfx, r: Rect, glyph: char, color: Color, title: &str, detail: &str, button: Option<(&str, u8, Tone)>) -> f32 {
         let t = self.ui.t;
         let mut y = r.y + (self.extent.0.max(300.0) * 0.5 - 130.0).max(20.0);
         g.circle(r.cx(), y + 32.0, 32.0, color.alpha(0.15));
@@ -434,7 +439,7 @@ impl App {
         let known = self.tips_height;
         let r = Rect { h: known.max(least), ..r };
         self.card(g, r);
-        g.text("Ce qui ralentit ce PC", Rect::new(x, r.y + 16.0, w, 22.0), Font::Title, t.text, Align::Left);
+        g.text("À régler sur ce PC", Rect::new(x, r.y + 16.0, w, 22.0), Font::Title, t.text, Align::Left);
         let mut y = r.y + 56.0;
         match tips.as_deref() {
             None => {}
@@ -443,7 +448,7 @@ impl App {
                 g.circle(r.cx(), y, 26.0, t.good.alpha(0.15));
                 g.icon('\u{E73E}', r.cx(), y, Font::IconBig, t.good);
                 g.text("Rien à signaler", Rect::new(x, y + 38.0, w, 22.0), Font::Strong, t.text, Align::Center);
-                g.text("Disque, écran, énergie et mémoire vont bien.", Rect::new(x, y + 60.0, w, 18.0), Font::Caption, t.soft, Align::Center);
+                g.text("Disque, écran, énergie, mémoire et protections vont bien.", Rect::new(x, y + 60.0, w, 18.0), Font::Caption, t.soft, Align::Center);
             }
             Some(tips) => {
                 for (i, tip) in tips.iter().enumerate() {
@@ -600,8 +605,16 @@ impl App {
             self.startup = Some(all);
             return self.empty(g, r, '\u{E73E}', t.good, "Rien au démarrage", "Aucun programme ne se lance tout seul avec Windows.", None);
         }
-        g.text("Éteindre un programme ici ne l'enlève pas : il s'ouvre toujours quand tu le lances.", Rect::new(r.x, r.y, r.w, 20.0), Font::Small, t.faint, Align::Left);
         let mut y = r.y + 32.0;
+        if self.shop {
+            let label = "Régler dans Windows";
+            let w = self.ui.button_width(g, None, label);
+            self.ui.button(g, Rect::new(r.right() - w, r.y, w, 34.0), None, label, Act::Button(WINDOWS), Tone::Accent);
+            g.text("Voici ce qui s'ouvre tout seul. Pour en couper un, passe par Windows.", Rect::new(r.x, r.y, r.w - w - 20.0, 34.0), Font::Small, t.faint, Align::Left);
+            y += 14.0;
+        } else {
+            g.text("Éteindre un programme ici ne l'enlève pas : il s'ouvre toujours quand tu le lances.", Rect::new(r.x, r.y, r.w, 20.0), Font::Small, t.faint, Align::Left);
+        }
         self.card(g, Rect::new(r.x, y, r.w, 58.0 * all.len() as f32));
         for (i, e) in all.iter().enumerate() {
             let line = Rect::new(r.x, y, r.w, 58.0);
@@ -610,7 +623,7 @@ impl App {
                 continue;
             }
             let wait = self.switching.contains(&e.id);
-            self.row_back(g, line, Act::Row(i), i == 0, !e.keep && !wait);
+            self.row_back(g, line, Act::Row(i), i == 0, !e.keep && !wait && !self.shop);
             self.file_icon(g, line.x + 20.0, line.cy(), 28.0, e.exe.as_deref(), '\u{ECAA}');
             let detail = match (e.maker.as_str(), e.memory) {
                 ("", 0) => String::new(),
@@ -622,6 +635,8 @@ impl App {
             let right = Rect::new(line.right() - 62.0, line.cy() - 11.0, 42.0, 22.0);
             if e.keep {
                 g.text("Protège ton PC, à garder", Rect::new(line.right() - 220.0, line.y, 200.0, line.h), Font::Caption, t.faint, Align::Right);
+            } else if self.shop {
+                g.text(if e.on { "Allumé" } else { "Coupé" }, Rect::new(line.right() - 120.0, line.y, 100.0, line.h), Font::Small, if e.on { t.text } else { t.faint }, Align::Right);
             } else {
                 self.ui.switch(g, right, Act::Row(i), e.on);
                 if e.source.admin() {
@@ -878,11 +893,12 @@ impl App {
         let mut y = card.bottom() + 28.0;
         g.text("Ce que ce programme ne fait pas", Rect::new(r.x, y, r.w, 26.0), Font::Title, t.text, Align::Left);
         y += 36.0;
-        const NEVER: [(&str, &str); 4] = [
+        const NEVER: [(&str, &str); 5] = [
             ("Vider la mémoire", "Windows s'en sert pour aller plus vite. La vider de force ralentit le PC."),
             ("Nettoyer le registre", "Le gain ne se mesure pas, et une erreur peut empêcher Windows de démarrer."),
-            ("Se connecter à internet", "Aucun compte, aucune publicité, aucune statistique envoyée."),
-            ("Effacer sans te demander", "Rien ne part sans ton clic. Gros fichiers et doublons vont à la corbeille."),
+            ("Se connecter à internet", "Aucun compte, aucune publicité, aucune statistique envoyée. Tes fichiers ne quittent pas ton PC."),
+            ("Remplacer ton antivirus", "L'analyse de sécurité s'ajoute à lui. Lui surveille en continu : garde-le allumé."),
+            ("Effacer sans te demander", "Rien ne part sans ton clic. Corbeille ou quarantaine : tout se récupère."),
         ];
         self.card(g, Rect::new(r.x, y, r.w, 58.0 * NEVER.len() as f32));
         for (i, (title, detail)) in NEVER.into_iter().enumerate() {

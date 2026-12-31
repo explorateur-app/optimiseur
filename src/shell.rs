@@ -63,6 +63,22 @@ pub fn recycle(owner: HWND, paths: &[PathBuf]) -> std::result::Result<(), String
     go().map_err(|e| e.message())
 }
 
+/// Demande un dossier à l'utilisateur. `None` : il a renoncé.
+pub fn pick_folder(owner: HWND, title: &str) -> Option<PathBuf> {
+    start_com();
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
+        let options = dialog.GetOptions().ok()?;
+        dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST).ok()?;
+        let _ = dialog.SetTitle(&HSTRING::from(title));
+        dialog.Show((!owner.is_invalid()).then_some(owner)).ok()?;
+        let name = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = name.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(name.0.cast()));
+        path.filter(|p| p.is_dir())
+    }
+}
+
 // ---------------------------------------------------------------- icônes
 
 unsafe fn read_bitmap(bitmap: HBITMAP) -> Option<Pixels> {

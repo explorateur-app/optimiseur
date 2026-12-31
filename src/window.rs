@@ -89,7 +89,7 @@ pub struct Look {
 /// Essais : hors de l'écran, sans bouton dans la barre des tâches ni prise du clavier, et
 /// sans jamais parler à la fenêtre ouverte par l'utilisateur.
 pub fn quiet() -> bool {
-    cfg!(debug_assertions) && std::env::var_os("OPTIMISEUR_ESSAI").is_some()
+    cfg!(debug_assertions) && (std::env::var_os("OPTIMISEUR_ESSAI").is_some() || crate::integration::store().is_some_and(|name| name.contains("Essai")))
 }
 
 pub fn main_class() -> PCWSTR {

@@ -14,7 +14,10 @@ use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Power::PowerGetActiveScheme;
 use windows::Win32::System::ProcessStatus::{EnumProcesses, GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX};
 use windows::Win32::System::SystemInformation::{GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX};
-use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+use windows::Win32::System::Threading::{
+    GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess,
+    WaitForSingleObject,
+};
 use windows::core::{GUID, HSTRING, PCWSTR, PWSTR};
 
 // ---------------------------------------------------------------- disques
@@ -150,6 +153,40 @@ unsafe fn describe(h: HANDLE) -> Option<Process> {
     }
 }
 
+/// Arrête tous les programmes ouverts depuis ce fichier, et attend qu'ils aient lâché leur
+/// fichier. Retourne combien ont été arrêtés.
+pub fn stop(exe: &Path) -> Result<usize, String> {
+    let mut ids = vec![0u32; 4096];
+    let mut size = 0;
+    let (mut stopped, mut refused) = (0, 0);
+    unsafe {
+        EnumProcesses(ids.as_mut_ptr(), (ids.len() * 4) as u32, &mut size).map_err(|e| e.message())?;
+        ids.truncate(size as usize / 4);
+        let me = GetCurrentProcessId();
+        for id in ids.into_iter().filter(|id| *id != 0 && *id != me) {
+            let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id) else { continue };
+            let is_it = describe(h).is_some_and(|p| same(&p.path, exe));
+            let _ = CloseHandle(h);
+            if !is_it {
+                continue;
+            }
+            match OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, id) {
+                Ok(h) => {
+                    if TerminateProcess(h, 1).is_ok() {
+                        WaitForSingleObject(h, 3000);
+                        stopped += 1;
+                    } else {
+                        refused += 1;
+                    }
+                    let _ = CloseHandle(h);
+                }
+                Err(_) => refused += 1,
+            }
+        }
+    }
+    if refused > 0 { Err("Windows n'a pas laissé arrêter ce programme. Redémarre le PC, puis relance l'analyse.".into()) } else { Ok(stopped) }
+}
+
 pub fn is_running(all: &[Process], names: &[&str]) -> bool {
     all.iter().any(|p| p.path.file_name().is_some_and(|n| names.contains(&n.to_string_lossy().to_lowercase().as_str())))
 }
@@ -231,6 +268,8 @@ pub enum Fix {
     None,
     Clean,
     Startup,
+    /// Onglet « Sécurité ».
+    Guard,
     /// Page des Paramètres de Windows.
     Settings(&'static str),
 }
@@ -323,6 +362,33 @@ fn saving_power() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Arrête un programme à nous et lui seul : une copie de l'invite de commandes de Windows, sans
+    /// fenêtre, qui attend une touche. Si l'essai s'interrompt, elle s'éteint d'elle-même.
+    #[test]
+    fn stops_only_the_program_it_is_given() {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let dir = std::env::temp_dir().join(format!("opti-arret-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("essai-arret.exe");
+        let windows = PathBuf::from(std::env::var_os("SystemRoot").unwrap());
+        std::fs::copy(windows.join(r"System32\cmd.exe"), &exe).unwrap();
+        // 0x0800_0000 : sans fenêtre. L'entrée reste ouverte de notre côté : « pause » attend.
+        let start = || Command::new(&exe).args(["/d", "/c", "pause"]).creation_flags(0x0800_0000).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let (mut a, mut b) = (start(), start());
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(a.try_wait().unwrap().is_none() && b.try_wait().unwrap().is_none(), "les deux attendent");
+        assert_eq!(stop(Path::new(r"C:\rien\essai-arret.exe")), Ok(0), "même nom, autre dossier : pas touché");
+        assert!(a.try_wait().unwrap().is_none());
+        assert_eq!(stop(&exe), Ok(2));
+        assert!(a.try_wait().unwrap().is_some() && b.try_wait().unwrap().is_some());
+        assert_eq!(stop(&exe), Ok(0));
+        // Le fichier est libéré : il peut partir en quarantaine.
+        std::fs::remove_file(&exe).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn sees_this_computer() {

@@ -33,6 +33,8 @@ pub enum Act {
     Side(usize),
     /// Copie d'un fichier : groupe, place dans le groupe.
     Copy(usize, usize),
+    /// Action sur une ligne : la ligne, ce qu'il faut en faire.
+    Do(usize, u8),
     Chip(u8),
     Tip(usize),
     Scroll,

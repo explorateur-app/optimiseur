@@ -3,9 +3,11 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS};
+use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFamilyName;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree, IPersistFile};
 use windows::Win32::UI::Shell::{FOLDERID_Desktop, IShellLinkW, KF_FLAG_DEFAULT, SHCNE_CREATE, SHCNE_DELETE, SHCNE_ID, SHCNF_PATHW, SHChangeNotify, SHGetKnownFolderPath, ShellLink};
-use windows::core::{HSTRING, Interface};
+use windows::core::{HSTRING, Interface, PWSTR};
 use winreg::RegKey;
 use winreg::enums::HKEY_CURRENT_USER;
 
@@ -225,6 +227,33 @@ fn erase_later(exe: &Path, dir: &Path) -> io::Result<()> {
 fn tell(what: SHCNE_ID, path: &Path) {
     let wide = HSTRING::from(path);
     unsafe { SHChangeNotify(what, SHCNF_PATHW, Some(wide.as_ptr().cast()), None) }
+}
+
+// ---------------------------------------------------------------- Microsoft Store
+
+/// Nom de famille du paquet, si c'est la version du Store qui tourne. Ce qu'elle écrit dans le
+/// registre reste enfermé avec elle, et elle ne peut pas demander les droits d'administrateur :
+/// elle montre, et laisse les réglages de Windows à Windows.
+pub fn store() -> Option<&'static str> {
+    static STORE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let family = STORE.get_or_init(|| {
+        if cfg!(debug_assertions)
+            && let Ok(name) = std::env::var("OPTIMISEUR_MAGASIN")
+        {
+            return Some(name);
+        }
+        let mut len = 0;
+        unsafe {
+            // Hors d'un paquet, Windows répond autre chose que « place insuffisante ».
+            if GetCurrentPackageFamilyName(&mut len, None) != ERROR_INSUFFICIENT_BUFFER {
+                return None;
+            }
+            let mut name = vec![0u16; len as usize];
+            let read = GetCurrentPackageFamilyName(&mut len, Some(PWSTR(name.as_mut_ptr())));
+            (read == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&name).trim_end_matches('\0').to_owned())
+        }
+    });
+    family.as_deref()
 }
 
 #[cfg(test)]

@@ -96,6 +96,22 @@ impl Drop for Handle {
     }
 }
 
+/// Taille et dates d'un fichier, lues sur le fichier lui-même et non dans la liste de son dossier :
+/// (taille, dernière écriture, dernier changement). Le « dernier changement » bouge à la moindre
+/// modification, même quand un programme remet ensuite l'ancienne date d'écriture.
+pub fn stamp(path: &Path) -> Option<(u64, i64, i64)> {
+    let name = wide(path);
+    unsafe {
+        let share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+        let handle = Handle(CreateFileW(PCWSTR(name.as_ptr()), FILE_READ_ATTRIBUTES.0, share, None, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, None).ok()?);
+        let mut basic = FILE_BASIC_INFO::default();
+        GetFileInformationByHandleEx(handle.0, FileBasicInfo, (&raw mut basic).cast(), size_of::<FILE_BASIC_INFO>() as u32).ok()?;
+        let mut standard = FILE_STANDARD_INFO::default();
+        GetFileInformationByHandleEx(handle.0, FileStandardInfo, (&raw mut standard).cast(), size_of::<FILE_STANDARD_INFO>() as u32).ok()?;
+        Some((standard.EndOfFile as u64, basic.LastWriteTime, basic.ChangeTime))
+    }
+}
+
 /// Tampon de lecture réutilisable, aligné sur 8 octets.
 pub struct Buffer(Vec<u64>);
 

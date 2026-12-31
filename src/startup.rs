@@ -133,7 +133,8 @@ fn entry(source: Source, id: String, exe: Option<PathBuf>, on: bool, all: &[Proc
     Entry { source, title: if keep { "Sécurité Windows".into() } else { title }, id, maker, exe, on, memory, keep }
 }
 
-fn is_on(bases: &Bases, source: Source, id: &str) -> bool {
+/// Ce lancement est-il allumé dans la liste « Démarrage » de Windows ?
+pub fn is_on(bases: &Bases, source: Source, id: &str) -> bool {
     let machine = source.admin();
     let value = bases.key(machine, &source.approved()).and_then(|k| k.get_raw_value(id));
     // Premier octet impair : coupé.
@@ -189,8 +190,8 @@ fn store(bases: &Bases, all: &[Process]) -> Vec<Entry> {
             // Le nom complet du paquet donne son vrai nom et son dossier.
             let (name, author) = family.rsplit_once('_').unwrap_or((&family, ""));
             let full = packages.as_ref().and_then(|p| p.enum_keys().flatten().find(|f| f.starts_with(&format!("{name}_")) && f.ends_with(&format!("__{author}"))));
-            let Some(info) = full.and_then(|f| packages.as_ref()?.open_subkey(f).ok()) else { continue };
-            let title = readable(&info.get_value::<String, _>("DisplayName").unwrap_or_default());
+            let Some((full, info)) = full.and_then(|f| Some((f.clone(), packages.as_ref()?.open_subkey(f).ok()?))) else { continue };
+            let title = readable(&info.get_value::<String, _>("DisplayName").unwrap_or_default(), &full);
             let folder: String = info.get_value("PackageRootFolder").unwrap_or_default();
             let dir = PathBuf::from(folder);
             let memory = if dir.is_absolute() { all.iter().filter(|p| crate::system::below(&p.path, &dir)).map(|p| p.memory).sum() } else { 0 };
@@ -202,19 +203,32 @@ fn store(bases: &Bases, all: &[Process]) -> Vec<Entry> {
     out
 }
 
-/// Les noms du Store sont des renvois : « @{Paquet?ms-resource://…} ».
-fn readable(name: &str) -> String {
-    if !name.starts_with('@') {
-        return name.into();
-    }
+/// Où chercher le vrai nom, si celui du registre est un renvoi : « @{Paquet?ms-resource://…} »,
+/// ou « ms-resource:Clé », une clé du paquet `full` lui-même.
+fn pointer(name: &str, full: &str) -> Option<String> {
+    let Some(key) = name.strip_prefix("ms-resource:") else { return name.starts_with('@').then(|| name.into()) };
+    let own = full.split('_').next().unwrap_or(full);
+    let path = match key {
+        k if k.starts_with("//") => k.to_owned(),
+        k if k.contains('/') => format!("//{own}/{}", k.trim_start_matches('/')),
+        k => format!("//{own}/Resources/{k}"),
+    };
+    Some(format!("@{{{full}?ms-resource:{path}}}"))
+}
+
+fn readable(name: &str, full: &str) -> String {
+    let Some(name) = pointer(name, full) else { return name.into() };
     let mut out = [0u16; 256];
     unsafe {
-        if SHLoadIndirectString(&HSTRING::from(name), &mut out, None).is_err() {
+        if SHLoadIndirectString(&HSTRING::from(name.as_str()), &mut out, None).is_err() {
             return String::new();
         }
     }
     String::from_utf16_lossy(&out[..out.iter().position(|&c| c == 0).unwrap_or(0)])
 }
+
+/// La page de Windows qui règle tout cela.
+pub const WINDOWS: &str = "ms-settings:startupapps";
 
 /// Coupe ou rallume un lancement automatique. Il doit encore exister.
 pub fn set(bases: &Bases, source: Source, id: &str, on: bool) -> io::Result<()> {
@@ -257,6 +271,11 @@ mod tests {
         assert_eq!(program("truc /x"), None);
         assert_eq!(tidy("MicrosoftEdgeAutoLaunch_6F7A1B2C3D4E5F60"), "MicrosoftEdgeAutoLaunch");
         assert_eq!(tidy("Mon_outil.lnk"), "Mon_outil");
+        let at = |name: &str| pointer(name, "A.B_1.0_x64__z");
+        assert_eq!(at("ms-resource:Nom").unwrap(), "@{A.B_1.0_x64__z?ms-resource://A.B/Resources/Nom}");
+        assert_eq!(at("ms-resource:Textes/Nom").unwrap(), "@{A.B_1.0_x64__z?ms-resource://A.B/Textes/Nom}");
+        assert_eq!(at("@{X?ms-resource://X/Y}").unwrap(), "@{X?ms-resource://X/Y}");
+        assert_eq!(at("Discord"), None);
     }
 
     #[test]

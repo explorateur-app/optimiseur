@@ -6,16 +6,23 @@
 //! `OPTIMISEUR_RACINE=<dossier>` : travaille sur un faux PC contenu dans ce dossier.
 
 use optimiseur::app::{App, TABS};
+use optimiseur::clues::Level;
 use optimiseur::files::{Family, Item, Twins};
 use optimiseur::gfx::{Gfx, Rect};
 use optimiseur::growth::{Grown, Kind, View};
+use optimiseur::guard::{Shield, State};
 use optimiseur::junk::{Found, KINDS};
+use optimiseur::launch::Origin;
 use optimiseur::programs::Program;
+use optimiseur::scan::{Finding, Plan, Report};
 use optimiseur::settings::Settings;
 use optimiseur::setup::{self, Page, Setup};
 use optimiseur::startup::{Entry, Source};
 use optimiseur::system::{Drive, Fix, Hungry, Memory, Tip};
 use optimiseur::theme::Mode;
+use optimiseur::trust::{Sign, Trust};
+use optimiseur::ui::Act;
+use optimiseur::vault::Held;
 use optimiseur::wake::Waker;
 use optimiseur::window::{Ask, Screen};
 use std::time::{Duration, Instant};
@@ -33,6 +40,7 @@ fn px(v: f32) -> u32 {
 
 /// Un PC inventé, pour les captures publiques.
 fn show_off(app: &mut App) {
+    let now = optimiseur::format::now();
     let drive = |letter, total: u64, free: u64, system| Drive { letter, name: String::new(), total: total << 30, free: free << 30, system, local: true, spins: false };
     let app_dir = |p: &str| std::path::PathBuf::from(format!(r"C:\{p}"));
     let hungry = |name: &str, exe: &str, mb: u64| Hungry { name: name.into(), path: app_dir(exe), memory: mb * MB };
@@ -50,11 +58,13 @@ fn show_off(app: &mut App) {
         tips: vec![
             Tip { glyph: '\u{E7F4}', title: "Ton écran est à 60 Hz, il sait faire 144 Hz".into(), detail: "L'image sera bien plus fluide, sans rien coûter.".into(), bad: true, fix: Fix::Settings(""), label: "Régler" },
             Tip { glyph: '\u{E777}', title: "Pas redémarré depuis 12 jours".into(), detail: "« Éteindre » ne suffit pas : choisis « Redémarrer » dans le menu Démarrer.".into(), bad: true, fix: Fix::None, label: "" },
+            Tip { glyph: '\u{EA18}', title: "5 éléments signalés par l'analyse".into(), detail: "Ils attendent ta décision dans l'onglet Sécurité.".into(), bad: true, fix: Fix::Guard, label: "Voir" },
         ],
         busy: KINDS.iter().map(|k| k.id == "discord").collect(),
     }));
     let sizes = [("temporaires", 3240), ("chrome", 1890), ("edge", 412), ("discord", 655), ("vscode", 380), ("steam", 298), ("rapports", 164), ("miseajour", 2210), ("windows", 0), ("ecransbleus", 1130), ("corbeille", 5320), ("graphismes", 1480)];
-    app.found = KINDS.iter().map(|k| Some(sizes.iter().find(|s| s.0 == k.id).map_or(Found::default(), |s| Found { bytes: s.1 * MB, files: s.1 * 3, hidden: s.1 == 0 }))).collect();
+    let shop = app.shop;
+    app.found = KINDS.iter().map(|k| (!k.admin || !shop).then(|| sizes.iter().find(|s| s.0 == k.id).map_or(Found::default(), |s| Found { bytes: s.1 * MB, files: s.1 * 3, hidden: s.1 == 0 }))).collect();
     app.scanning = false;
     app.s.freed = 34 << 30;
     app.s.last = optimiseur::format::now() - 9 * optimiseur::format::DAY;
@@ -67,7 +77,6 @@ fn show_off(app: &mut App) {
         entry("Pilote audio", "Realtek", r"demo\audio.exe", true, 24, Source::Machine, false),
         entry("Spotify", "Spotify AB", r"demo\spotify.exe", false, 0, Source::User, false),
     ]);
-    let now = optimiseur::format::now();
     let item = |path: &str, mb: u64, days: i64, family| Item { path: path.into(), size: mb * MB, modified: now - days * optimiseur::format::DAY, family };
     app.big = Some(vec![
         item(r"D:\Vidéos\Vacances 2025 montage final.mp4", 8900, 210, Family::Video),
@@ -113,7 +122,122 @@ fn show_off(app: &mut App) {
         program("7-Zip", "Igor Pavlov", 6, 20260110, r"demo\7z.exe"),
     ]);
     app.weighed = true;
+    show_off_guard(app, now);
     app.redraw();
+}
+
+/// Une analyse de sécurité inventée : de quoi montrer chaque genre de trouvaille.
+fn show_off_guard(app: &mut App, now: i64) {
+    let shield = |glyph, title, detail: &str| Shield { glyph, title, state: State::Good, detail: detail.into(), page: "" };
+    let shields = vec![
+        shield('\u{E83D}', "Antivirus", "Microsoft Defender : allumé, à jour"),
+        shield('\u{E785}', "Pare-feu", "Allumé"),
+        shield('\u{E7EF}', "Contrôle de compte", "Windows demande avant toute modification"),
+        shield('\u{E895}', "Mises à jour", "Automatiques"),
+    ];
+    let sha = |seed: u8| (0..32).map(|i| format!("{:02x}", (i as u8).wrapping_mul(37).wrapping_add(seed.wrapping_mul(91)))).collect::<String>();
+    let file = |level, score, path: &str, reasons: &[&str], trust, maker: &str, mb: f64, days: i64, seed: u8| Finding {
+        level,
+        score,
+        title: path.rsplit('\\').next().unwrap_or(path).into(),
+        path: Some(path.into()),
+        reasons: reasons.iter().map(|r| r.to_string()).collect(),
+        sign: Some(Sign { trust, maker: maker.into() }),
+        size: (mb * MB as f64) as u64,
+        modified: now - days * optimiseur::format::DAY,
+        sha: sha(seed),
+        source: String::new(),
+        launch: None,
+        running: false,
+        rule: None,
+        fix: None,
+        key: sha(seed),
+    };
+    let mut bad = file(Level::Danger, 100, r"C:\Utilisateurs\Moi\Téléchargements\jeu-gratuit-setup.exe", &["Reconnu comme dangereux par Microsoft Defender", "Aucune signature d'éditeur reconnue"], Trust::Unsigned, "", 4.7, 0, 1);
+    bad.source = "telechargement-exemple.net".into();
+    let mut fake = file(
+        Level::Suspect,
+        85,
+        r"C:\Utilisateurs\Moi\AppData\Roaming\svch0st.exe",
+        &["Son nom imite « svchost.exe », un programme de Windows", "Se lance tout seul, sans signature d'éditeur, depuis un dossier que n'importe quel programme peut modifier", "Sait écouter le clavier, même quand il n'a pas la main"],
+        Trust::Unsigned,
+        "",
+        0.6,
+        3,
+        2,
+    );
+    fake.launch = Some((Origin::Run(Source::User), "Windows Update Helper".into(), r#""C:\Utilisateurs\Moi\AppData\Roaming\svch0st.exe" --silent"#.into()));
+    fake.running = true;
+    let invoice = file(Level::Suspect, 65, r"C:\Utilisateurs\Moi\Bureau\facture_2026.pdf.exe", &["Se fait passer pour un fichier .pdf, alors que c'est un programme (.exe)", "Aucune signature d'éditeur reconnue"], Trust::Unsigned, "", 1.2, 1, 3);
+    let tool = file(Level::Check, 30, r"C:\Utilisateurs\Moi\AppData\Local\Programs\Petit outil\outil.exe", &["Se lance tout seul, sans signature d'éditeur, depuis un dossier que n'importe quel programme peut modifier"], Trust::Unsigned, "", 88.0, 40, 4);
+    let proxy = Finding {
+        level: Level::Check,
+        score: 30,
+        title: "Ta navigation passe par un intermédiaire (proxy)".into(),
+        path: None,
+        reasons: vec!["Normal avec certains VPN, filtres ou outils de développement. Sinon, celui qui tient cet intermédiaire peut lire ce que tu fais sur internet. Adresse : 127.0.0.1:8080.".into()],
+        sign: None,
+        size: 0,
+        modified: 0,
+        sha: String::new(),
+        source: String::new(),
+        launch: None,
+        running: false,
+        rule: Some(("proxy", r"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings\ProxyEnable".into())),
+        fix: Some(false),
+        key: "regle:proxy".into(),
+    };
+    let mut tool = tool;
+    tool.launch = Some((Origin::Run(Source::User), "Petit outil".into(), r#""C:\Utilisateurs\Moi\AppData\Local\Programs\Petit outil\outil.exe" --demarrage"#.into()));
+    app.secure.shields = Some(shields.clone());
+    app.secure.report = Some(Box::new(Report {
+        plan: Plan::Quick,
+        shields,
+        engine: "Microsoft Defender".into(),
+        engine_on: true,
+        findings: vec![bad, fake, invoice, tool, proxy],
+        seen: 184_320,
+        checked: 23_870,
+        bytes: 9_400 * MB,
+        launches: 1_016,
+        running: 81,
+        unread: 0,
+        slow: 0,
+        kept: 0,
+        ignored: 0,
+        seconds: 74.0,
+        stopped: false,
+        when: now - 180 * optimiseur::format::SECOND,
+    }));
+    app.secure.held = vec![Held { id: "exemple".into(), name: "crack-office.exe".into(), from: r"C:\Utilisateurs\Moi\Téléchargements\crack-office.exe".into(), size: 3 * MB, when: now - 2 * optimiseur::format::DAY, sha: sha(9), why: "Reconnu comme dangereux par Microsoft Defender".into() }];
+    app.secure.run = None;
+    app.secure.open = None;
+}
+
+/// Remplit le faux PC de quoi faire réagir l'analyse de sécurité. Seulement sous `OPTIMISEUR_RACINE`.
+fn fake_pc(app: &App, slow: bool) {
+    let b = &app.bases;
+    b.trial.as_ref().expect("le faux PC demande OPTIMISEUR_RACINE");
+    let (desk, downloads) = (&b.folders[0], &b.folders[2]);
+    let tool = b.home.join(r"AppData\Roaming\Outil");
+    for dir in [desk, downloads, &tool] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let program = |extra: &[u8]| [b"MZ".as_slice(), &[0u8; 126], extra, &[7u8; 900]].concat();
+    // Le faux moteur reconnaît cette phrase : aucun vrai antivirus ne s'en soucie.
+    std::fs::write(downloads.join("jeu-gratuit.exe"), program(optimiseur::engine::FAKE)).unwrap();
+    std::fs::write(desk.join("facture_2026.pdf.exe"), program(b"facture")).unwrap();
+    std::fs::write(downloads.join("notes.txt"), "rien à signaler").unwrap();
+    if slow {
+        // Le faux moteur met trois secondes à répondre sur celui-là.
+        std::fs::write(downloads.join("pilote-carte-graphique.exe"), [program(optimiseur::engine::SLOW), vec![3u8; 40 << 20]].concat()).unwrap();
+    }
+    std::fs::write(tool.join("outil.exe"), program(b"outil")).unwrap();
+    let run = b.create_key(false, r"Software\Microsoft\Windows\CurrentVersion\Run").unwrap();
+    run.set_value("Outil", &format!("\"{}\" --demarrage", tool.join("outil.exe").display())).unwrap();
+    let net = b.create_key(false, r"Software\Microsoft\Windows\CurrentVersion\Internet Settings").unwrap();
+    net.set_value("ProxyEnable", &1u32).unwrap();
+    net.set_value("ProxyServer", &"127.0.0.1:8080").unwrap();
 }
 
 /// Rectangle élargi à des pixels entiers, comme le fait la fenêtre.
@@ -192,6 +316,9 @@ fn main() {
                 app.lost_graphics();
             }
             "demo" => show_off(&mut app),
+            "fauxpc" => fake_pc(&app, value == "lent"),
+            // Lance une analyse rapide sans attendre sa fin.
+            "lance" => app.guard_scan(Plan::Quick),
             "analyse" => app.begin(),
             // Va jusqu'au bout de la pesée, et dit ce qu'elle a trouvé.
             "pesee" => {
@@ -225,6 +352,49 @@ fn main() {
             "etat" => {
                 let found: Vec<_> = KINDS.iter().zip(&app.found).filter_map(|(k, f)| f.filter(|f| f.bytes > 0 || f.hidden).map(|f| format!("{} {}", k.id, optimiseur::format::size(f.bytes)))).collect();
                 println!("{:?} · analyse {} · {} · message {:?} · bilan {:?}", app.tab, app.scanning, found.join(", "), app.toast.as_ref().map(|t| &t.text), app.done.as_ref().map(|d| (d.freed, d.skipped, d.refused)));
+            }
+            // Page « Sécurité » : lance une analyse et attend son bilan.
+            "securite" => {
+                let plan = match value {
+                    "" | "rapide" => Plan::Quick,
+                    "complete" => Plan::Full,
+                    dir => Plan::Folder(dir.into()),
+                };
+                app.guard_scan(plan);
+                let start = Instant::now();
+                while app.secure.run.is_some() && start.elapsed() < Duration::from_secs(600) {
+                    turn(&mut app, &mut g, 50);
+                }
+                turn(&mut app, &mut g, 200);
+            }
+            "ligne" => app.press(Act::Row(n[0] as usize)),
+            "fais" => app.press(Act::Do(n[0] as usize, n[1] as u8)),
+            "pastille" => app.press(Act::Chip(n[0] as u8)),
+            "bouton" => app.press(Act::Button(n[0] as u8)),
+            "protection" => app.press(Act::Tip(n[0] as usize)),
+            "bilan" => {
+                match app.secure.report.as_deref() {
+                    None => println!("bilan : aucune analyse"),
+                    Some(r) => {
+                        println!(
+                            "bilan : {} dangereux, {} suspects, {} à vérifier · {} vus, {} examinés, {} ignorés, {} illisibles · moteur {} · arrêtée {}",
+                            r.count(Level::Danger),
+                            r.count(Level::Suspect),
+                            r.count(Level::Check),
+                            r.seen,
+                            r.checked,
+                            r.ignored,
+                            r.unread,
+                            if r.engine_on { "répond" } else { "muet" },
+                            r.stopped
+                        );
+                        for (i, f) in r.findings.iter().enumerate() {
+                            println!("  {i} [{:?} {}] {} · {}", f.level, f.score, f.title, f.reasons.first().map_or("", String::as_str));
+                        }
+                    }
+                }
+                let held: Vec<_> = app.secure.held.iter().map(|h| h.name.as_str()).collect();
+                println!("  quarantaine : {held:?} · coupés : {} · en cours : {} · message {:?}", app.secure.cut.len(), app.secure.busy.len(), app.toast.as_ref().map(|t| &t.text));
             }
             "pose" => pose(out, value, app.s.mode),
             "photo" => g.save_png(&format!("{out}\\{value}.png")).unwrap(),

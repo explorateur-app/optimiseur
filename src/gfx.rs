@@ -634,6 +634,14 @@ impl Gfx {
         self.layouts.get(&key).map_or(0.0, |l| l.height.min(r.h))
     }
 
+    /// Hauteur que `paragraph` occuperait avec ce texte, sans rien dessiner.
+    pub fn tall(&mut self, text: &[u16], r: Rect, font: Font, align: Align) -> f32 {
+        if text.is_empty() || r.w < 2.0 {
+            return 0.0;
+        }
+        self.layout(text, font, align, r.w, r.h, 0).and_then(|k| self.layouts.get(&k)).map_or(0.0, |l| l.height.min(r.h))
+    }
+
     pub fn width16(&mut self, text: &[u16], font: Font) -> f32 {
         if text.is_empty() {
             return 0.0;

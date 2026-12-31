@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Optimiseur : fais de la place sur ton PC Windows</title>
-<meta name="description" content="Un nettoyeur gratuit pour Windows 10 et 11. Il vide les caches et les restes, allège le démarrage et trouve les doublons. Tu vois tout avant de cliquer.">
+<meta name="description" content="Un nettoyeur gratuit pour Windows 10 et 11. Il vide les caches et les restes, allège le démarrage, trouve les doublons et cherche les virus avec l'antivirus de ton PC. Tu vois tout avant de cliquer.">
 <meta property="og:title" content="Optimiseur, récupère la place que ton PC gaspille">
-<meta property="og:description" content="Gratuit, Windows 10 et 11. Vide les restes, allège le démarrage, trouve les doublons.">
+<meta property="og:description" content="Gratuit, Windows 10 et 11. Vide les restes, allège le démarrage, trouve les doublons, cherche les virus.">
 <meta property="og:image" content="https://explorateur-app.github.io/optimiseur/images/partage.png">
 <meta property="og:type" content="website">
 <meta name="theme-color" content="#0a6b5c">
@@ -29,10 +29,10 @@
 <section class="une">
   <div class="une-texte">
     <h1>Récupère la place que ton PC gaspille</h1>
-    <p>Optimiseur vide les restes, coupe ce qui se lance tout seul et trouve tes fichiers en double. Tu vois tout avant de cliquer.</p>
+    <p>Optimiseur vide les restes, coupe ce qui se lance tout seul, trouve tes fichiers en double et cherche les virus. Tu vois tout avant de cliquer.</p>
     <p class="actions">
       <a class="bouton" href="https://github.com/explorateur-app/optimiseur/releases/latest/download/Optimiseur-Setup.exe">Télécharger pour Windows</a>
-      <span class="details">Gratuit, version 1.1.0, 1,5 Mo<br>Windows 10 et 11, 64 bits</span>
+      <span class="details">Gratuit, version 1.2.0, 2,2 Mo<br>Windows 10 et 11, 64 bits</span>
     </p>
   </div>
   <div class="disque" data-disque>
@@ -59,7 +59,7 @@
 </section>
 
 <figure class="vitrine">
-  <img src="images/accueil.webp" srcset="images/accueil-petit.webp 930w, images/accueil.webp 1860w" sizes="(max-width: 1180px) 94vw, 1060px" width="1860" height="1240" alt="L'accueil d'Optimiseur : 8,4 Go à récupérer, ce qui prend la mémoire et ce qui ralentit le PC.">
+  <img src="images/accueil.webp" srcset="images/accueil-petit.webp 930w, images/accueil.webp 1860w" sizes="(max-width: 1180px) 94vw, 1060px" width="1860" height="1240" alt="L'accueil d'Optimiseur : 8,4 Go à récupérer, ce qui prend la mémoire et ce qu'il faut régler sur le PC.">
 </figure>
 
 <section class="bloc fonctions" id="fonctions">
@@ -69,6 +69,20 @@
       <p>Chaque ligne dit ce qui part, combien ça pèse et ce qui reste. Décoche ce que tu veux garder.</p>
     </div>
     <img loading="lazy" src="images/nettoyage.webp" srcset="images/nettoyage-petit.webp 930w, images/nettoyage.webp 1860w" sizes="(max-width: 900px) 94vw, 720px" width="1860" height="1240" alt="La page Nettoyage et ses cases à cocher.">
+  </article>
+  <article>
+    <div>
+      <h2>Un doute&nbsp;? Lance une analyse</h2>
+      <p>Optimiseur montre tes fichiers à l'antivirus déjà installé sur ton PC, puis cherche ce qu'un antivirus ne dit pas toujours : le programme déguisé en facture, le faux « svchost », ce qui s'est accroché au démarrage, un réglage de Windows détourné. L'analyse ne modifie rien.</p>
+    </div>
+    <img loading="lazy" src="images/securite.webp" srcset="images/securite-petit.webp 930w, images/securite.webp 1860w" sizes="(max-width: 900px) 94vw, 720px" width="1860" height="1240" alt="La page Sécurité après une analyse rapide : un élément dangereux, un suspect.">
+  </article>
+  <article>
+    <div>
+      <h2>Chaque alerte dit pourquoi</h2>
+      <p>Pas de « menace détectée » sans explication : tu lis les indices, qui a signé le fichier, ce qui le lance. Puis tu décides : quarantaine, couper du démarrage, ou « c'est sûr ». La quarantaine se défait d'un clic.</p>
+    </div>
+    <img loading="lazy" src="images/securite-detail.webp" srcset="images/securite-detail-petit.webp 930w, images/securite-detail.webp 1860w" sizes="(max-width: 900px) 94vw, 720px" width="1860" height="1240" alt="Une alerte dépliée : les indices, la signature, la commande de démarrage et les boutons.">
   </article>
   <article>
     <div>
@@ -113,6 +127,7 @@
     <div><dt>« Booster la RAM »</dt><dd>Windows s'en sert pour aller plus vite. La vider de force ralentit le PC.</dd></div>
     <div><dt>Nettoyer le registre</dt><dd>Le gain ne se mesure pas, et une erreur peut empêcher Windows de démarrer.</dd></div>
     <div><dt>Promettre des FPS</dt><dd>Un nettoyeur n'accélère pas une carte graphique. En coupant des logiciels au démarrage, tu libères de la mémoire, c'est tout.</dd></div>
+    <div><dt>Remplacer ton antivirus</dt><dd>L'analyse s'ajoute à lui : elle lui montre tes fichiers et cherche d'autres indices. Lui surveille en continu. Garde-le allumé.</dd></div>
   </dl>
 </section>
 
@@ -144,11 +159,13 @@
     <div><dt>Est-ce que je peux perdre quelque chose ?</dt><dd>Le nettoyage efface pour de bon, mais seulement des caches, que les logiciels refont tout seuls, et de vieux fichiers temporaires. La corbeille et les caches de jeux ne sont pas cochés d'avance. Tes documents, photos, mots de passe et sauvegardes ne sont pas dans la liste.</dd></div>
     <div><dt>Pourquoi il demande parfois mon accord ?</dt><dd>Les restes de Windows appartiennent à l'administrateur. Windows pose la question une fois, au moment de nettoyer. Si tu refuses, le reste est nettoyé quand même.</dd></div>
     <div><dt>Je le lance tous les jours ?</dt><dd>Non. Une fois par mois suffit : un cache sert à ouvrir plus vite les pages et les logiciels.</dd></div>
-    <div><dt>Est-ce qu'il envoie quelque chose sur internet ?</dt><dd>Non, rien. Pas de compte, pas de statistiques, pas de publicité.</dd></div>
+    <div><dt>Est-ce qu'il envoie quelque chose sur internet ?</dt><dd>Non. Pas de compte, pas de statistiques, pas de publicité : le programme ne sait pas se connecter. Pendant une analyse, tes fichiers sont montrés à l'antivirus de ton PC, qui suit ses propres réglages. Le bouton « Chercher sur VirusTotal » ouvre ton navigateur sur l'empreinte du fichier, seulement si tu cliques.</dd></div>
+    <div><dt>Combien de temps dure une analyse ?</dt><dd>La première analyse rapide prend quelques minutes : c'est l'antivirus de ton PC qui donne le rythme. Les suivantes ne rouvrent que ce qui a changé. L'analyse complète lit tous les disques, et dure bien plus longtemps.</dd></div>
+    <div><dt>L'analyse signale un logiciel que je connais.</dt><dd>Ça arrive : un indice n'est pas une preuve, et « À vérifier » veut dire qu'il n'y en a qu'un. Si tu es sûr de lui, clique sur « C'est sûr, ignorer ». Dans le doute, mets-le en quarantaine : tu pourras le remettre.</dd></div>
     <div><dt>Et si je veux l'enlever ?</dt><dd>Paramètres de Windows, Applications installées, Optimiseur, Désinstaller.</dd></div>
     <div><dt>Il y a autre chose dans le même genre ?</dt><dd>Oui : <a href="https://explorateur-app.github.io/">Explorateur</a>, un explorateur de fichiers rapide, et <a href="https://explorateur-app.github.io/gestionnaire/">Gestionnaire</a>, un gestionnaire de tâches, par la même personne.</dd></div>
   </dl>
-  <p class="empreinte">Empreinte SHA-256 du fichier : <code data-empreinte>1b5f363652db56d68b88519c2005341cabea81d3ae3e812dfb61284bd84b3cba</code></p>
+  <p class="empreinte">Empreinte SHA-256 du fichier : <code data-empreinte>25d3924c42c5f05dfb50ccaa3062d000fa8ce7591e1380677348db4117ef466a</code></p>
 </section>
 </main>
 

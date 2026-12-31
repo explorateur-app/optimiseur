@@ -6,6 +6,8 @@ use crate::gfx::{Gfx, Rect};
 use crate::growth::{self, Kind, View};
 use crate::junk::{self, Found, Freed, KINDS};
 use crate::programs::{self, Program};
+use crate::scan::Report;
+use crate::secure::{Effect, Secure};
 use crate::settings::Settings;
 use crate::shell::{self, Icons};
 use crate::startup::{self, Entry, Source};
@@ -30,6 +32,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 pub enum Tab {
     Home,
     Clean,
+    Guard,
     Growth,
     Startup,
     Big,
@@ -38,9 +41,10 @@ pub enum Tab {
     Settings,
 }
 
-pub const TABS: [(Tab, &str, char); 8] = [
+pub const TABS: [(Tab, &str, char); 9] = [
     (Tab::Home, "Accueil", '\u{E80F}'),
     (Tab::Clean, "Nettoyage", '\u{EA99}'),
+    (Tab::Guard, "Sécurité", '\u{EA18}'),
     (Tab::Growth, "Ce qui a grossi", '\u{E9D2}'),
     (Tab::Startup, "Démarrage", '\u{E7E8}'),
     (Tab::Big, "Gros fichiers", '\u{E8A5}'),
@@ -72,7 +76,7 @@ pub struct Done {
     pub error: Option<String>,
 }
 
-enum Msg {
+pub(crate) enum Msg {
     State(Box<State>),
     Found(usize, Found),
     Scanned,
@@ -84,6 +88,13 @@ enum Msg {
     Twins(Vec<Twins>),
     Programs(Vec<Program>, bool),
     Recycled(Result<(), String>),
+    Shields(Vec<crate::guard::Shield>),
+    Held(Vec<crate::vault::Held>),
+    /// Dossier choisi pour une analyse.
+    Picked(Option<PathBuf>),
+    Report(Box<Report>),
+    /// Fin d'une action de la page « Sécurité » : sa clé, ce qu'il faut en dire, sa suite.
+    Acted(String, Result<String, String>, Option<Effect>),
 }
 
 pub struct Cleaning {
@@ -125,6 +136,8 @@ pub struct App {
     pub s: Settings,
     pub size: (f32, f32),
     pub maximized: bool,
+    /// Version du Microsoft Store : ni registre, ni droits d'administrateur.
+    pub shop: bool,
     pub window: HWND,
     pub tab: Tab,
     pub icons: Icons,
@@ -161,6 +174,8 @@ pub struct App {
     pub weighed: bool,
     pub sort: Sort,
 
+    pub secure: Secure,
+
     /// Fichiers en route vers la corbeille.
     pub leaving: Vec<PathBuf>,
     pub scroll: [f32; TABS.len()],
@@ -188,6 +203,7 @@ impl App {
             s,
             size: SIZE,
             maximized: false,
+            shop: crate::integration::store().is_some(),
             window: HWND::default(),
             tab: Tab::Home,
             icons: Icons::new(&wake),
@@ -214,6 +230,7 @@ impl App {
             programs: None,
             weighed: false,
             sort: Sort::Size,
+            secure: Secure::default(),
             leaving: Vec::new(),
             scroll: [0.0; TABS.len()],
             extent: (0.0, 0.0),
@@ -255,7 +272,7 @@ impl App {
         self.ui.touch(Rect::new(0.0, 0.0, self.size.0, self.size.1));
     }
 
-    fn work(&self, f: impl FnOnce(&Bases, &dyn Fn(Msg)) + Send + 'static) {
+    pub(crate) fn work(&self, f: impl FnOnce(&Bases, &dyn Fn(Msg)) + Send + 'static) {
         let (tx, wake, bases) = (self.tx.clone(), self.wake.clone(), self.bases.clone());
         std::thread::spawn(move || {
             shell::start_com();
@@ -272,14 +289,17 @@ impl App {
         self.refresh();
         self.scan();
         self.load_startup();
+        self.load_guard();
     }
 
     pub fn refresh(&mut self) {
         self.refreshed = self.now();
-        self.work(|bases, send| {
+        let flagged = self.s.flagged as usize;
+        self.work(move |bases, send| {
             let all = system::processes();
             let (drives, memory) = (system::drives(), system::memory());
-            let tips = system::tips(bases, &drives, memory);
+            let mut tips = system::tips(bases, &drives, memory);
+            tips.extend(crate::guard::tips(bases, flagged));
             let busy = KINDS.iter().map(|k| system::is_running(&all, k.closed)).collect();
             send(Msg::State(Box::new(State { drives, memory, hungry: system::hungriest(&all, 6), tips, busy })));
         });
@@ -292,9 +312,10 @@ impl App {
         self.scanning = true;
         self.found = vec![None; KINDS.len()];
         self.redraw();
-        self.work(|bases, send| {
+        let shop = self.shop;
+        self.work(move |bases, send| {
             let stop = AtomicBool::new(false);
-            for (i, k) in KINDS.iter().enumerate() {
+            for (i, k) in KINDS.iter().enumerate().filter(|(_, k)| !k.admin || !shop) {
                 send(Msg::Found(i, junk::scan(k, bases, &stop)));
             }
             send(Msg::Scanned);
@@ -418,7 +439,7 @@ impl App {
 
     fn switch(&mut self, row: usize) {
         let Some(e) = self.startup.as_ref().and_then(|all| all.get(row)) else { return };
-        if e.keep || self.switching.contains(&e.id) {
+        if self.shop || e.keep || self.switching.contains(&e.id) {
             return;
         }
         let (source, id, on) = (e.source, e.id.clone(), !e.on);
@@ -557,6 +578,7 @@ impl App {
                 self.sort_programs();
             }
             Msg::Recycled(r) => self.recycled(r),
+            m => self.guard_received(m),
         }
     }
 
@@ -585,6 +607,7 @@ impl App {
         self.ui.forget("défilement");
         match tab {
             Tab::Startup => self.load_startup(),
+            Tab::Guard => self.load_guard(),
             Tab::Growth if self.growth.is_none() && self.growth_hunt.is_none() && !self.paused => self.hunt_growth(),
             Tab::Big if self.big.is_none() && self.big_hunt.is_none() => self.hunt_big(),
             Tab::Programs if self.programs.is_none() => self.load_programs(),
@@ -606,11 +629,14 @@ impl App {
             Act::Row(i) => self.row(i),
             Act::Side(i) => self.side(i),
             Act::Copy(g, i) => self.pick_copy(g, i),
+            Act::Do(i, what) => self.act(i, what),
+            Act::Tip(i) if self.tab == Tab::Guard => self.open_shield(i),
             Act::Tip(i) => {
                 let fix = self.state.as_ref().and_then(|s| s.tips.get(i)).map(|t| t.fix);
                 match fix {
                     Some(Fix::Clean) => self.go(Tab::Clean),
                     Some(Fix::Startup) => self.go(Tab::Startup),
+                    Some(Fix::Guard) => self.go(Tab::Guard),
                     Some(Fix::Settings(uri)) => {
                         if let Err(e) = shell::run(uri, "") {
                             self.toast(&e, true);
@@ -627,6 +653,7 @@ impl App {
     fn button(&mut self, n: u8) {
         match (self.tab, n) {
             (Tab::Home, MAIN) => self.go(Tab::Clean),
+            (Tab::Guard, n) => self.guard_button(n),
             (Tab::Clean, MAIN) => self.clean(),
             (Tab::Clean, STOP) => {
                 if let Some(c) = &self.cleaning {
@@ -651,6 +678,11 @@ impl App {
                 let all: HashSet<PathBuf> = self.twins.iter().flatten().flat_map(|t| t.items[1..].iter().map(|i| i.path.clone())).collect();
                 self.twin_on = if self.twin_on == all { HashSet::new() } else { all };
             }
+            (Tab::Startup, WINDOWS) => {
+                if let Err(e) = shell::run(startup::WINDOWS, "") {
+                    self.toast(&e, true);
+                }
+            }
             (Tab::Settings, SITE) => {
                 if let Err(e) = shell::run(env!("CARGO_PKG_HOMEPAGE"), "") {
                     self.toast(&e, true);
@@ -662,6 +694,7 @@ impl App {
 
     fn chip(&mut self, n: u8) {
         match self.tab {
+            Tab::Guard => (self.secure.vault, self.secure.armed, self.secure.open) = (n == 1, None, None),
             Tab::Growth => self.view = n as usize,
             Tab::Big => self.filter = [None, Some(Family::Video), Some(Family::Archive), Some(Family::Other)][n as usize % 4],
             Tab::Programs => {
@@ -685,6 +718,7 @@ impl App {
         match self.tab {
             Tab::Clean if self.cleaning.is_none() && !self.is_open(i) => self.picked[i] = !self.picked[i],
             Tab::Startup => self.switch(i),
+            Tab::Guard => self.guard_row(i),
             Tab::Big => {
                 if let Some(path) = self.big.as_ref().and_then(|all| all.get(i)).map(|f| f.path.clone())
                     && !self.big_on.remove(&path)
@@ -747,7 +781,7 @@ impl App {
 impl App {
     /// Un compteur ou une barre avance à l'écran.
     fn is_working(&self) -> bool {
-        self.cleaning.is_some() || self.big_hunt.is_some() || self.twin_hunt.is_some() || (self.growth_hunt.is_some() && self.tab == Tab::Growth)
+        self.cleaning.is_some() || self.big_hunt.is_some() || self.twin_hunt.is_some() || (self.growth_hunt.is_some() && self.tab == Tab::Growth) || (self.secure.run.is_some() && self.tab == Tab::Guard)
     }
 
     pub fn scroll_to(&mut self, y: f32) {
@@ -810,7 +844,7 @@ impl Screen for App {
         if let Some(c) = &self.cleaning {
             c.stop.store(true, Ordering::Relaxed);
         }
-        (self.big_hunt, self.twin_hunt, self.growth_hunt) = (None, None, None);
+        (self.big_hunt, self.twin_hunt, self.growth_hunt, self.secure.run) = (None, None, None, None);
         if let Some((at, maximized)) = place {
             (self.s.window, self.s.maximized) = (Some(at), maximized);
         }
@@ -818,7 +852,8 @@ impl Screen for App {
     }
 
     fn is_busy(&self) -> bool {
-        !self.leaving.is_empty() || self.cleaning.as_ref().is_some_and(|c| !c.asking.load(Ordering::Relaxed))
+        // Une mise en quarantaine commencée doit finir : copie vérifiée, puis seulement l'original part.
+        !self.leaving.is_empty() || !self.secure.busy.is_empty() || self.cleaning.as_ref().is_some_and(|c| !c.asking.load(Ordering::Relaxed))
     }
 
     fn woken(&mut self) {
@@ -838,13 +873,18 @@ impl Screen for App {
         let toast = self.toast.as_ref().map(|t| t.until - now);
         let refresh = (self.active && self.tab == Tab::Home).then_some(self.refreshed + 5.0 - now);
         let work = self.is_working().then_some(0.1);
-        [toast, refresh, work].into_iter().flatten().reduce(f64::min).map(|s| s.max(0.02))
+        let armed = self.secure.armed.map(|a| a.1 - now);
+        [toast, refresh, work, armed].into_iter().flatten().reduce(f64::min).map(|s| s.max(0.02))
     }
 
     fn tick(&mut self) {
         let now = self.now();
         if self.toast.as_ref().is_some_and(|t| t.until <= now) {
             self.toast = None;
+            self.redraw();
+        }
+        if self.secure.armed.is_some_and(|a| a.1 <= now) {
+            self.secure.armed = None;
             self.redraw();
         }
         if self.active && self.tab == Tab::Home && now >= self.refreshed + 5.0 {
@@ -863,6 +903,7 @@ impl Screen for App {
             self.refresh();
             match self.tab {
                 Tab::Startup => self.load_startup(),
+                Tab::Guard => self.load_guard(),
                 Tab::Programs if self.programs.is_some() && !self.weighed => self.load_programs(),
                 _ => {}
             }
@@ -931,6 +972,7 @@ impl Screen for App {
                     self.scan();
                 }
                 Tab::Startup => self.load_startup(),
+                Tab::Guard => self.load_guard(),
                 Tab::Programs => self.load_programs(),
                 Tab::Twins if self.twins.is_none() => {}
                 Tab::Growth if self.growth_hunt.is_some() => {}
@@ -942,7 +984,7 @@ impl Screen for App {
             VK_PRIOR => self.scroll_to(at - view * 0.9),
             VK_HOME => self.scroll_to(0.0),
             VK_END => self.scroll_to(f32::MAX),
-            _ if ctrl && (0x31..0x39).contains(&vk) => self.go(TABS[vk as usize - 0x31].0),
+            _ if ctrl && (0x31..0x31 + TABS.len() as u16).contains(&vk) => self.go(TABS[vk as usize - 0x31].0),
             _ => return false,
         }
         self.redraw();
@@ -955,3 +997,7 @@ pub const STOP: u8 = 2;
 pub const AGAIN: u8 = 3;
 pub const SPARE: u8 = 4;
 pub const SITE: u8 = 5;
+pub const WINDOWS: u8 = 6;
+pub const FULL: u8 = 7;
+pub const FOLDER: u8 = 8;
+pub const FORGET: u8 = 9;

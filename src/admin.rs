@@ -52,6 +52,15 @@ pub fn startup(source: Source, id: &str, on: bool) -> Result<bool, String> {
     Ok(ask(&format!("demarrage {} {} {hex}", source.code(), on as u8))?.is_some())
 }
 
+/// Remet d'origine un réglage de Windows commun à tout le PC. `false` : refusé.
+pub fn repair(id: &str) -> Result<bool, String> {
+    // Seuls les noms de la liste fixe partent dans la commande.
+    if crate::guard::needs_admin(id) != Some(true) {
+        return Err("Réglage inconnu.".into());
+    }
+    Ok(ask(&format!("reparer {id}"))?.is_some())
+}
+
 /// Côté administrateur : `<fichier de résultat> <ordre> …`.
 pub fn serve(args: &[String]) -> bool {
     let [file, order, rest @ ..] = args else { return false };
@@ -82,6 +91,13 @@ fn obey(bases: &Bases, order: &str, rest: &[String]) -> Result<String, String> {
             startup::set(bases, source, &id, on == "1").map_err(|e| e.to_string())?;
             Ok("fait\n".into())
         }
+        ("reparer", [id]) => {
+            if crate::guard::needs_admin(id) != Some(true) {
+                return Err("Réglage inconnu.".into());
+            }
+            crate::guard::repair(bases, id).map_err(|e| e.to_string())?;
+            Ok("fait\n".into())
+        }
         _ => Err("Ordre inconnu.".into()),
     }
 }
@@ -101,6 +117,11 @@ mod tests {
         assert!(obey(&b, "demarrage", &s(&["moi", "0", "0041"])).is_err());
         assert!(obey(&b, "demarrage", &s(&["pc", "0", "0041"])).is_err());
         assert!(obey(&b, "effacer", &s(&["C:"])).is_err());
+        // Un réglage de l'utilisateur ou inventé ne se répare pas en administrateur.
+        assert!(obey(&b, "reparer", &s(&["proxy"])).is_err());
+        assert!(obey(&b, "reparer", &s(&["n'importe quoi"])).is_err());
+        assert!(repair("proxy").is_err());
+        assert_eq!(obey(&b, "reparer", &s(&["compte"])).unwrap(), "fait\n");
         assert_eq!(parse("windows 12 3 1").unwrap(), ("windows".into(), Freed { bytes: 12, files: 3, kept: 1 }));
         let f = root.join("resultat.txt");
         write(&f, "a").unwrap();
