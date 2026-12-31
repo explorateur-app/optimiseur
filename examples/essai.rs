@@ -153,7 +153,7 @@ fn show_off_guard(app: &mut App, now: i64) {
         fix: None,
         key: sha(seed),
     };
-    let mut bad = file(Level::Danger, 100, r"C:\Utilisateurs\Moi\Téléchargements\jeu-gratuit-setup.exe", &["Reconnu comme dangereux par Microsoft Defender", "Aucune signature d'éditeur reconnue"], Trust::Unsigned, "", 4.7, 0, 1);
+    let mut bad = file(Level::Danger, 100, r"C:\Utilisateurs\Moi\Téléchargements\jeu-gratuit-setup.exe", &["Reconnu par une signature : cheval de Troie RedLineStealer (liste Elastic)", "Va chercher les mots de passe et les cookies des navigateurs et les portefeuilles de cryptomonnaie, et contient de quoi les envoyer ailleurs (Discord, Telegram ou un site de dépôt)", "Deuxième avis : Microsoft Defender le reconnaît lui aussi comme dangereux"], Trust::Unsigned, "", 4.7, 0, 1);
     bad.source = "telechargement-exemple.net".into();
     let mut fake = file(
         Level::Suspect,
@@ -193,8 +193,12 @@ fn show_off_guard(app: &mut App, now: i64) {
     app.secure.report = Some(Box::new(Report {
         plan: Plan::Quick,
         shields,
+        signatures: optimiseur::sigs::count(),
         engine: "Microsoft Defender".into(),
-        engine_on: true,
+        second: true,
+        asked: 3,
+        agreed: 1,
+        mute: false,
         findings: vec![bad, fake, invoice, tool, proxy],
         seen: 184_320,
         checked: 23_870,
@@ -209,7 +213,7 @@ fn show_off_guard(app: &mut App, now: i64) {
         stopped: false,
         when: now - 180 * optimiseur::format::SECOND,
     }));
-    app.secure.held = vec![Held { id: "exemple".into(), name: "crack-office.exe".into(), from: r"C:\Utilisateurs\Moi\Téléchargements\crack-office.exe".into(), size: 3 * MB, when: now - 2 * optimiseur::format::DAY, sha: sha(9), why: "Reconnu comme dangereux par Microsoft Defender".into() }];
+    app.secure.held = vec![Held { id: "exemple".into(), name: "crack-office.exe".into(), from: r"C:\Utilisateurs\Moi\Téléchargements\crack-office.exe".into(), size: 3 * MB, when: now - 2 * optimiseur::format::DAY, sha: sha(9), why: "Reconnu par une signature : outil d'attaque (liste Elastic)".into() }];
     app.secure.run = None;
     app.secure.open = None;
 }
@@ -385,7 +389,7 @@ fn main() {
                             r.checked,
                             r.ignored,
                             r.unread,
-                            if r.engine_on { "répond" } else { "muet" },
+                            if r.mute { "muet" } else { "répond" },
                             r.stopped
                         );
                         for (i, f) in r.findings.iter().enumerate() {

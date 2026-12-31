@@ -1,8 +1,9 @@
-//! Le moteur de l'antivirus installé sur le PC : celui de Windows, ou celui que tu as mis à la place.
+//! Le deuxième avis : le moteur de l'antivirus installé sur le PC, celui de Windows ou celui
+//! que tu as mis à la place.
 //!
 //! Windows le prête aux programmes par une porte prévue pour ça (AMSI). On lui tend le contenu
-//! d'un fichier, il répond s'il le connaît comme dangereux. Sa liste de virus est tenue à jour
-//! par son éditeur : l'Optimiseur n'a rien à télécharger.
+//! d'un fichier, il répond s'il le connaît comme dangereux. L'analyse ne dépend pas de lui :
+//! elle ne lui montre que les fichiers que notre propre moteur a déjà signalés.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,6 +18,9 @@ pub const MOST: usize = 32 << 20;
 
 /// En essai, ce texte tient lieu de virus : inoffensif, et aucun antivirus ne le connaît.
 pub const FAKE: &[u8] = b"OPTIMISEUR-FAUX-VIRUS-D-ESSAI";
+
+/// En essai, un contenu que seul le faux antivirus reconnaît : nos signatures l'ignorent.
+pub const ONLY: &[u8] = b"OPTIMISEUR-CONNU-DU-SEUL-ANTIVIRUS";
 
 /// En essai, un contenu qui porte ce texte fait attendre le faux moteur : un fichier interminable.
 pub const SLOW: &[u8] = b"OPTIMISEUR-FAUX-FICHIER-LENT";
@@ -75,7 +79,7 @@ impl Engine {
                 if data.windows(SLOW.len()).any(|w| w == SLOW) {
                     std::thread::sleep(Duration::from_secs(3));
                 }
-                if data.windows(FAKE.len()).any(|w| w == FAKE) { Verdict::Bad } else { Verdict::Clean }
+                if data.windows(FAKE.len()).any(|w| w == FAKE) || data.windows(ONLY.len()).any(|w| w == ONLY) { Verdict::Bad } else { Verdict::Clean }
             }
             Kind::Real(_) if data.is_empty() => Verdict::Clean,
             Kind::Real(context) => unsafe {

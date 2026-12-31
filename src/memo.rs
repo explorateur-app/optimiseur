@@ -1,9 +1,10 @@
 //! La mémoire de l'analyse : les fichiers déjà vérifiés qui n'ont pas changé depuis.
 //!
-//! Une analyse rapide ne les rouvre pas à chaque fois : elle en revoit une partie à chaque
-//! passage, par roulement, pour que les mises à jour de l'antivirus finissent par repasser sur
-//! chacun. L'analyse complète rouvre tout. Ce qui se lance tout seul ou tourne en ce moment
-//! n'est jamais sauté.
+//! Notre moteur rend toujours le même jugement sur le même contenu : rouvrir un fichier
+//! inchangé ne lui apprendrait rien. La mémoire ne vaut que pour la version du moteur et de la
+//! liste de signatures qui l'a écrite : une mise à jour de l'Optimiseur fait tout relire.
+//! Par précaution, chaque fichier est quand même rouvert une fois par mois, par roulement.
+//! Ce qui se lance tout seul ou tourne en ce moment n'est jamais sauté.
 //!
 //! Cette mémoire est rangée chez l'utilisateur, comme la liste « déclaré sûr ». Un programme
 //! malveillant déjà lancé sous son compte pourrait la modifier, comme il pourrait modifier
@@ -16,16 +17,19 @@ use std::sync::Mutex;
 /// Ce qui prouve qu'un fichier n'a pas bougé : taille, dernière écriture, dernier changement.
 pub type Stamp = (u64, i64, i64);
 
-const MAGIC: &[u8; 8] = b"OPTIMEM1";
+const MAGIC: &[u8; 8] = b"OPTIMEM2";
+/// L'en-tête : la marque, puis la version du moteur qui a écrit cette mémoire.
+const HEAD: usize = 12;
 const RECORD: usize = 36;
 /// Un fichier inchangé est rouvert un jour sur `TURN`.
-const TURN: u32 = 7;
+const TURN: u32 = 30;
 /// Passé ce nombre de jours sans vérification, un souvenir ne vaut plus rien.
-const STALE: u32 = 30;
+const STALE: u32 = 45;
 
 pub struct Memo {
     file: PathBuf,
     today: u32,
+    version: u32,
     old: HashMap<u64, (Stamp, u32)>,
     /// Ce que cette analyse a appris : nouvelle preuve, ou souvenir à oublier.
     new: Mutex<HashMap<u64, Option<Stamp>>>,
@@ -41,17 +45,18 @@ fn key(path: &Path) -> u64 {
 }
 
 impl Memo {
-    /// `today` : le jour, compté en jours entiers.
-    pub fn load(file: PathBuf, today: u32) -> Memo {
+    /// `today` : le jour, compté en jours entiers. `version` : celle du moteur et de sa liste
+    /// de signatures ; une mémoire écrite par une autre version est ignorée.
+    pub fn load(file: PathBuf, today: u32, version: u32) -> Memo {
         let mut old = HashMap::new();
         let bytes = std::fs::read(&file).unwrap_or_default();
-        if bytes.len() >= 8 && &bytes[..8] == MAGIC {
-            for r in bytes[8..].chunks_exact(RECORD) {
+        if bytes.len() >= HEAD && &bytes[..8] == MAGIC && bytes[8..HEAD] == version.to_le_bytes() {
+            for r in bytes[HEAD..].chunks_exact(RECORD) {
                 let n = |at: usize| u64::from_le_bytes(r[at..at + 8].try_into().unwrap());
                 old.insert(n(0), ((n(8), n(16) as i64, n(24) as i64), u32::from_le_bytes(r[32..36].try_into().unwrap())));
             }
         }
-        Memo { file, today, old, new: Mutex::default() }
+        Memo { file, today, version, old, new: Mutex::default() }
     }
 
     /// Déjà vérifié, inchangé depuis, et ce n'est pas son tour d'être rouvert.
@@ -76,6 +81,7 @@ impl Memo {
         let kept = self.old.iter().filter(|(k, (_, day))| !new.contains_key(k) && *day <= self.today && self.today - day <= STALE).map(|(k, v)| (*k, *v));
         let learnt = new.iter().filter_map(|(k, s)| s.map(|s| (*k, (s, self.today))));
         let mut bytes = MAGIC.to_vec();
+        bytes.extend_from_slice(&self.version.to_le_bytes());
         for (k, ((size, modified, changed), day)) in kept.chain(learnt) {
             bytes.extend_from_slice(&k.to_le_bytes());
             bytes.extend_from_slice(&size.to_le_bytes());
@@ -106,14 +112,14 @@ mod tests {
         let stamp: Stamp = (1000, 5, 6);
         // Un jour où ce n'est le tour d'aucun des trois.
         let day = (20_000..).find(|d| [a, b, c].iter().all(|p| key(p) % TURN as u64 != (*d % TURN) as u64)).unwrap();
-        let memo = Memo::load(file.clone(), day);
+        let memo = Memo::load(file.clone(), day, 7);
         assert!(!memo.fresh(a, stamp));
         memo.note(a, Some(stamp));
         memo.note(b, Some(stamp));
         memo.note(c, None);
         memo.save().unwrap();
         // Le lendemain : inchangé, donc sauté ; la casse du chemin ne compte pas.
-        let next = Memo::load(file.clone(), day + 1);
+        let next = Memo::load(file.clone(), day + 1, 7);
         let turn = |p: &Path, d: u32| key(p) % TURN as u64 == (d % TURN) as u64;
         assert_eq!(next.fresh(Path::new(r"c:\dossier\a.EXE"), stamp), !turn(a, day + 1));
         assert!(!next.fresh(c, stamp));
@@ -124,18 +130,20 @@ mod tests {
         // Un fichier qui n'est plus sûr est oublié ; les autres souvenirs restent.
         next.note(b, None);
         next.save().unwrap();
-        let later = Memo::load(file.clone(), day);
+        let later = Memo::load(file.clone(), day, 7);
         assert!(later.fresh(a, stamp) && !later.fresh(b, stamp));
-        // Chaque fichier est rouvert un jour sur sept, et toujours après un mois.
-        let turns = (day..day + TURN).filter(|d| !Memo::load(file.clone(), *d).fresh(a, stamp)).count();
+        // Un autre moteur ou une autre liste de signatures : tout est à relire.
+        assert!(!Memo::load(file.clone(), day, 8).fresh(a, stamp));
+        // Chaque fichier est rouvert un jour sur trente, et toujours passé le délai.
+        let turns = (day..day + TURN).filter(|d| !Memo::load(file.clone(), *d, 7).fresh(a, stamp)).count();
         assert_eq!(turns, 1);
-        assert!(!Memo::load(file.clone(), day + STALE + 1).fresh(a, stamp));
+        assert!(!Memo::load(file.clone(), day + STALE + 1, 7).fresh(a, stamp));
         // Une horloge reculée ne rend pas un souvenir valable.
-        assert!(!Memo::load(file.clone(), day - 1).fresh(a, stamp));
+        assert!(!Memo::load(file.clone(), day - 1, 7).fresh(a, stamp));
         // Les souvenirs périmés ne sont pas recopiés.
-        let old = Memo::load(file.clone(), day + STALE + 5);
+        let old = Memo::load(file.clone(), day + STALE + 5, 7);
         old.save().unwrap();
-        assert_eq!(std::fs::read(&file).unwrap().len(), 8);
+        assert_eq!(std::fs::read(&file).unwrap().len(), HEAD);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

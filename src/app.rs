@@ -1001,3 +1001,8 @@ pub const WINDOWS: u8 = 6;
 pub const FULL: u8 = 7;
 pub const FOLDER: u8 = 8;
 pub const FORGET: u8 = 9;
+/// Deuxième avis de l'antivirus du PC : oui ou non.
+pub const SECOND: u8 = 10;
+/// Relancer la même analyse en rouvrant tout.
+pub const REREAD: u8 = 11;
+pub const LICENCES: u8 = 12;

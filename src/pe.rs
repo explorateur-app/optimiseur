@@ -3,21 +3,26 @@
 //!
 //! Tout fichier peut mentir : chaque lecture vérifie qu'elle reste dans les octets reçus.
 
-/// Fonctions surveillées dans les imports.
-const WATCHED: [&str; 12] = [
-    "WriteProcessMemory",
-    "CreateRemoteThread",
-    "CreateRemoteThreadEx",
-    "NtCreateThreadEx",
-    "QueueUserAPC",
-    "SetThreadContext",
-    "NtUnmapViewOfSection",
-    "ZwUnmapViewOfSection",
-    "SetWindowsHookExA",
-    "SetWindowsHookExW",
-    "GetAsyncKeyState",
-    "GetKeyboardState",
-];
+/// Fonctions surveillées dans les imports : écrire dans un autre programme (la première), y
+/// lancer du code (les sept suivantes), écouter le clavier (les quatre dernières). Brouillées
+/// dans le programme : en clair, cette liste ferait passer l'Optimiseur pour ce qu'il cherche.
+fn watched() -> [&'static str; 12] {
+    use crate::word;
+    [
+        word!("WriteProcessMemory"),
+        word!("CreateRemoteThread"),
+        word!("CreateRemoteThreadEx"),
+        word!("NtCreateThreadEx"),
+        word!("QueueUserAPC"),
+        word!("SetThreadContext"),
+        word!("NtUnmapViewOfSection"),
+        word!("ZwUnmapViewOfSection"),
+        word!("SetWindowsHookExA"),
+        word!("SetWindowsHookExW"),
+        word!("GetAsyncKeyState"),
+        word!("GetKeyboardState"),
+    ]
+}
 
 /// Noms de morceaux laissés par les outils qui compressent ou chiffrent un programme.
 const PACKERS: [(&str, &str); 14] = [
@@ -45,7 +50,7 @@ pub struct Section {
     pub size: u64,
     pub code: bool,
     pub writable: bool,
-    /// Désordre des octets, de 0 à 8. Au-dessus de 7,2 : compressé ou chiffré.
+    /// Désordre des octets, de 0 à 8. À partir de 7,6 : compressé ou chiffré.
     pub entropy: f32,
 }
 
@@ -190,6 +195,7 @@ pub fn parse(d: &[u8], file_size: u64) -> Option<Pe> {
 
 fn imports(d: &[u8], raws: &[Raw], rva: u32, wide: bool, out: &mut Pe) -> Option<()> {
     let start = offset(raws, rva)?;
+    let watched = watched();
     for i in 0..256 {
         let at = start + i * 20;
         let (lookup, name, first) = (u32_at(d, at)?, u32_at(d, at + 12)?, u32_at(d, at + 16)?);
@@ -209,7 +215,7 @@ fn imports(d: &[u8], raws: &[Raw], rva: u32, wide: bool, out: &mut Pe) -> Option
                 continue;
             }
             let Some(name) = offset(raws, value as u32).and_then(|n| text_at(d, n + 2, 64)) else { continue };
-            if let Some(w) = WATCHED.iter().position(|w| *w == name) {
+            if let Some(w) = watched.iter().position(|w| *w == name) {
                 out.watched |= 1 << w;
             }
         }
@@ -218,18 +224,19 @@ fn imports(d: &[u8], raws: &[Raw], rva: u32, wide: bool, out: &mut Pe) -> Option
 }
 
 impl Pe {
-    fn uses(&self, name: &str) -> bool {
-        WATCHED.iter().position(|w| *w == name).is_some_and(|i| self.watched & (1 << i) != 0)
+    /// Importe-t-il la fonction surveillée de ce rang ?
+    fn uses(&self, rank: usize) -> bool {
+        self.watched & (1 << rank) != 0
     }
 
     /// Sait écrire dans un autre programme et y lancer du code.
     pub fn injects(&self) -> bool {
-        self.uses("WriteProcessMemory") && WATCHED[1..8].iter().any(|w| self.uses(w))
+        self.uses(0) && (1..8).any(|rank| self.uses(rank))
     }
 
     /// Sait écouter le clavier même quand il n'a pas la main.
     pub fn listens_to_keys(&self) -> bool {
-        (self.uses("SetWindowsHookExA") || self.uses("SetWindowsHookExW")) && (self.uses("GetAsyncKeyState") || self.uses("GetKeyboardState"))
+        (self.uses(8) || self.uses(9)) && (self.uses(10) || self.uses(11))
     }
 
     /// Nom de l'outil qui a compressé ou chiffré ce programme, ou une description de ce qui le trahit.
@@ -240,7 +247,11 @@ impl Pe {
                 return Some(p.1);
             }
         }
-        if self.sections.iter().any(|s| s.code && s.size >= 32 * 1024 && s.entropy >= 7.25) {
+        // Du code plein de tables (conversions de caractères, calculs) monte jusqu'à 7,5 sans
+        // rien cacher. Et un programme .NET range ses ressources avec son code : compressées,
+        // comme le font d'innombrables logiciels honnêtes, elles y mettent le même désordre
+        // qu'un chiffrement.
+        if !self.dotnet && self.sections.iter().any(|s| s.code && s.size >= 32 * 1024 && s.entropy >= 7.6) {
             return Some("contenu chiffré");
         }
         // Un programme qui n'importe presque rien se déballe lui-même au lancement.

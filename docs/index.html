@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Optimiseur : fais de la place sur ton PC Windows</title>
-<meta name="description" content="Un nettoyeur gratuit pour Windows 10 et 11. Il vide les caches et les restes, allège le démarrage, trouve les doublons et cherche les virus avec l'antivirus de ton PC. Tu vois tout avant de cliquer.">
+<meta name="description" content="Un nettoyeur gratuit pour Windows 10 et 11. Il vide les caches et les restes, allège le démarrage, trouve les doublons et cherche les virus avec son propre moteur. Tu vois tout avant de cliquer.">
 <meta property="og:title" content="Optimiseur, récupère la place que ton PC gaspille">
 <meta property="og:description" content="Gratuit, Windows 10 et 11. Vide les restes, allège le démarrage, trouve les doublons, cherche les virus.">
 <meta property="og:image" content="https://explorateur-app.github.io/optimiseur/images/partage.png">
@@ -32,7 +32,7 @@
     <p>Optimiseur vide les restes, coupe ce qui se lance tout seul, trouve tes fichiers en double et cherche les virus. Tu vois tout avant de cliquer.</p>
     <p class="actions">
       <a class="bouton" href="https://github.com/explorateur-app/optimiseur/releases/latest/download/Optimiseur-Setup.exe">Télécharger pour Windows</a>
-      <span class="details">Gratuit, version 1.2.0, 2,2 Mo<br>Windows 10 et 11, 64 bits</span>
+      <span class="details">Gratuit, version 1.3.0, 18,8 Mo<br>Windows 10 et 11, 64 bits</span>
     </p>
   </div>
   <div class="disque" data-disque>
@@ -73,9 +73,9 @@
   <article>
     <div>
       <h2>Un doute&nbsp;? Lance une analyse</h2>
-      <p>Optimiseur montre tes fichiers à l'antivirus déjà installé sur ton PC, puis cherche ce qu'un antivirus ne dit pas toujours : le programme déguisé en facture, le faux « svchost », ce qui s'est accroché au démarrage, un réglage de Windows détourné. L'analyse ne modifie rien.</p>
+      <p>Optimiseur a son propre moteur d'analyse : plus de 3 400 signatures de virus connus, publiées par des chercheurs en sécurité, et des centaines de traits qui trahissent un piège même inconnu, du voleur de mots de passe au programme déguisé en facture. Il regarde aussi ce qui s'est accroché au démarrage et les réglages de Windows détournés. L'analyse ne modifie rien.</p>
     </div>
-    <img loading="lazy" src="images/securite.webp" srcset="images/securite-petit.webp 930w, images/securite.webp 1860w" sizes="(max-width: 900px) 94vw, 720px" width="1860" height="1240" alt="La page Sécurité après une analyse rapide : un élément dangereux, un suspect.">
+    <img loading="lazy" src="images/securite.webp" srcset="images/securite-petit.webp 930w, images/securite.webp 1860w" sizes="(max-width: 900px) 94vw, 720px" width="1860" height="1240" alt="La page Sécurité après une analyse rapide : un élément dangereux, reconnu par une signature, et deux suspects.">
   </article>
   <article>
     <div>
@@ -127,7 +127,7 @@
     <div><dt>« Booster la RAM »</dt><dd>Windows s'en sert pour aller plus vite. La vider de force ralentit le PC.</dd></div>
     <div><dt>Nettoyer le registre</dt><dd>Le gain ne se mesure pas, et une erreur peut empêcher Windows de démarrer.</dd></div>
     <div><dt>Promettre des FPS</dt><dd>Un nettoyeur n'accélère pas une carte graphique. En coupant des logiciels au démarrage, tu libères de la mémoire, c'est tout.</dd></div>
-    <div><dt>Remplacer ton antivirus</dt><dd>L'analyse s'ajoute à lui : elle lui montre tes fichiers et cherche d'autres indices. Lui surveille en continu. Garde-le allumé.</dd></div>
+    <div><dt>Remplacer ton antivirus</dt><dd>L'analyse se lance quand tu le demandes. Ton antivirus, lui, surveille en continu et connaît des millions de virus. Garde-le allumé.</dd></div>
   </dl>
 </section>
 
@@ -159,13 +159,14 @@
     <div><dt>Est-ce que je peux perdre quelque chose ?</dt><dd>Le nettoyage efface pour de bon, mais seulement des caches, que les logiciels refont tout seuls, et de vieux fichiers temporaires. La corbeille et les caches de jeux ne sont pas cochés d'avance. Tes documents, photos, mots de passe et sauvegardes ne sont pas dans la liste.</dd></div>
     <div><dt>Pourquoi il demande parfois mon accord ?</dt><dd>Les restes de Windows appartiennent à l'administrateur. Windows pose la question une fois, au moment de nettoyer. Si tu refuses, le reste est nettoyé quand même.</dd></div>
     <div><dt>Je le lance tous les jours ?</dt><dd>Non. Une fois par mois suffit : un cache sert à ouvrir plus vite les pages et les logiciels.</dd></div>
-    <div><dt>Est-ce qu'il envoie quelque chose sur internet ?</dt><dd>Non. Pas de compte, pas de statistiques, pas de publicité : le programme ne sait pas se connecter. Pendant une analyse, tes fichiers sont montrés à l'antivirus de ton PC, qui suit ses propres réglages. Le bouton « Chercher sur VirusTotal » ouvre ton navigateur sur l'empreinte du fichier, seulement si tu cliques.</dd></div>
-    <div><dt>Combien de temps dure une analyse ?</dt><dd>La première analyse rapide prend quelques minutes : c'est l'antivirus de ton PC qui donne le rythme. Les suivantes ne rouvrent que ce qui a changé. L'analyse complète lit tous les disques, et dure bien plus longtemps.</dd></div>
+    <div><dt>Est-ce qu'il envoie quelque chose sur internet ?</dt><dd>Non. Pas de compte, pas de statistiques, pas de publicité : le programme ne sait pas se connecter. Sa liste de signatures voyage avec lui et se renouvelle à chaque nouvelle version. Si tu laisses le « deuxième avis » allumé, les seuls fichiers que l'analyse signale sont montrés à l'antivirus de ton PC, qui suit ses propres réglages. Le bouton « Chercher sur VirusTotal » ouvre ton navigateur sur l'empreinte du fichier, seulement si tu cliques.</dd></div>
+    <div><dt>Combien de temps dure une analyse ?</dt><dd>Sur notre PC d'essai, un dossier de 139 000 fichiers de programmes passe en 26 à 43 secondes ; l'analyse de Windows met plus de 7 minutes sur le même dossier. La première analyse est la plus longue, parce que Windows revérifie lui-même chaque fichier qu'on ouvre. Les suivantes ne rouvrent que ce qui a changé : quelques secondes. L'analyse complète lit tous les disques et dure plus longtemps.</dd></div>
+    <div><dt>Est-ce qu'elle trouve tous les virus ?</dt><dd>Non, et aucun outil ne le fait. Ses signatures viennent de listes publiques (ReversingLabs et Elastic) et ont l'âge de la version installée ; un antivirus en connaît des millions, renouvelées chaque jour. Ce qu'Optimiseur ne connaît pas, il le juge à ses traits. Il n'ouvre pas les archives .rar et .7z, ni celles qui ont un mot de passe.</dd></div>
     <div><dt>L'analyse signale un logiciel que je connais.</dt><dd>Ça arrive : un indice n'est pas une preuve, et « À vérifier » veut dire qu'il n'y en a qu'un. Si tu es sûr de lui, clique sur « C'est sûr, ignorer ». Dans le doute, mets-le en quarantaine : tu pourras le remettre.</dd></div>
     <div><dt>Et si je veux l'enlever ?</dt><dd>Paramètres de Windows, Applications installées, Optimiseur, Désinstaller.</dd></div>
     <div><dt>Il y a autre chose dans le même genre ?</dt><dd>Oui : <a href="https://explorateur-app.github.io/">Explorateur</a>, un explorateur de fichiers rapide, et <a href="https://explorateur-app.github.io/gestionnaire/">Gestionnaire</a>, un gestionnaire de tâches, par la même personne.</dd></div>
   </dl>
-  <p class="empreinte">Empreinte SHA-256 du fichier : <code data-empreinte>25d3924c42c5f05dfb50ccaa3062d000fa8ce7591e1380677348db4117ef466a</code></p>
+  <p class="empreinte">Empreinte SHA-256 du fichier : <code data-empreinte>344c7ebb6f7e4aafaffb4538a8cad7480ef9a185e73acc7bc286971dff648542</code></p>
 </section>
 </main>
 

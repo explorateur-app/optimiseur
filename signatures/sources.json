@@ -1,0 +1,28 @@
+[
+ {
+  "source": "reversinglabs",
+  "depot": "reversinglabs/reversinglabs-yara-rules",
+  "branche": "develop",
+  "commit": "e0a0be54aa1e11ccfd6854e4f19e9476f328fd84",
+  "archive_octets": 665114,
+  "regles_fichiers": 310,
+  "texte_octets": 3385106,
+  "licence": "MIT",
+  "fichiers_licence": [
+   "LICENSE"
+  ]
+ },
+ {
+  "source": "elastic",
+  "depot": "elastic/protections-artifacts",
+  "branche": "main",
+  "commit": "fa4a32277cea3b113844b1c22c7edb654c21485a",
+  "archive_octets": 3535435,
+  "regles_fichiers": 778,
+  "texte_octets": 2733636,
+  "licence": "NOASSERTION",
+  "fichiers_licence": [
+   "LICENSE.txt"
+  ]
+ }
+]

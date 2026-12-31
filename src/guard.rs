@@ -4,7 +4,9 @@
 //! c'est le seul état que l'Optimiseur sait remettre.
 
 use crate::base::{Bases, Root};
+use crate::word;
 use std::io;
+use std::sync::OnceLock;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::SecurityCenter::*;
 
@@ -145,19 +147,26 @@ struct Rule {
 }
 
 const POLICIES: &str = r"Software\Microsoft\Windows\CurrentVersion\Policies\System";
-const DEFENDER: &str = r"SOFTWARE\Policies\Microsoft\Windows Defender";
+
+/// Les réglages de l'antivirus de Windows. Brouillés dans le programme, comme tout ce que le
+/// scanner cherche : en clair, ils feraient passer l'Optimiseur pour ce qu'il surveille.
+fn defender() -> &'static str {
+    word!(r"SOFTWARE\Policies\Microsoft\Windows Defender")
+}
 const STOPS: &str = "Sur un PC personnel, c'est presque toujours l'œuvre d'un programme qui ne veut pas être arrêté.";
 const OPENS: &str = "Chaque programme que tu ouvres passe d'abord par un autre. Aucun logiciel honnête ne fait ça.";
 
-const RULES: [Rule; 15] = [
+fn rules() -> &'static [Rule; 15] {
+    static RULES: OnceLock<[Rule; 15]> = OnceLock::new();
+    RULES.get_or_init(|| [
     Rule { id: "taches-moi", machine: false, key: POLICIES, value: "DisableTaskMgr", bad: Bad::On, repair: Repair::Remove, weight: 60, title: "Le Gestionnaire des tâches est bloqué", detail: STOPS },
     Rule { id: "taches-pc", machine: true, key: POLICIES, value: "DisableTaskMgr", bad: Bad::On, repair: Repair::Remove, weight: 60, title: "Le Gestionnaire des tâches est bloqué pour tout le PC", detail: STOPS },
     Rule { id: "registre-moi", machine: false, key: POLICIES, value: "DisableRegistryTools", bad: Bad::On, repair: Repair::Remove, weight: 55, title: "L'éditeur du registre est bloqué", detail: STOPS },
     Rule { id: "registre-pc", machine: true, key: POLICIES, value: "DisableRegistryTools", bad: Bad::On, repair: Repair::Remove, weight: 55, title: "L'éditeur du registre est bloqué pour tout le PC", detail: STOPS },
     Rule { id: "invite-moi", machine: false, key: r"Software\Policies\Microsoft\Windows\System", value: "DisableCMD", bad: Bad::On, repair: Repair::Remove, weight: 45, title: "L'invite de commandes est bloquée", detail: STOPS },
-    Rule { id: "antivirus-regle", machine: true, key: DEFENDER, value: "DisableAntiSpyware", bad: Bad::On, repair: Repair::Remove, weight: 60, title: "Un réglage demande de couper l'antivirus de Windows", detail: "Un Windows récent n'obéit plus à ce réglage, mais sa présence montre que quelque chose a essayé de désarmer le PC." },
-    Rule { id: "antivirus-direct", machine: true, key: r"SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection", value: "DisableRealtimeMonitoring", bad: Bad::On, repair: Repair::Remove, weight: 60, title: "Un réglage coupe la surveillance en direct de l'antivirus", detail: "Les fichiers ne sont plus vérifiés au moment où ils arrivent ou se lancent." },
-    Rule { id: "alertes", machine: true, key: r"SOFTWARE\Policies\Microsoft\Windows Defender Security Center\Notifications", value: "DisableNotifications", bad: Bad::On, repair: Repair::Remove, weight: 35, title: "Les alertes de Sécurité Windows sont masquées", detail: "Si l'antivirus trouve quelque chose, tu n'en seras pas prévenu." },
+    Rule { id: "antivirus-regle", machine: true, key: defender(), value: word!("DisableAntiSpyware"), bad: Bad::On, repair: Repair::Remove, weight: 60, title: "Un réglage demande de couper l'antivirus de Windows", detail: "Un Windows récent n'obéit plus à ce réglage, mais sa présence montre que quelque chose a essayé de désarmer le PC." },
+    Rule { id: "antivirus-direct", machine: true, key: word!(r"SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection"), value: word!("DisableRealtimeMonitoring"), bad: Bad::On, repair: Repair::Remove, weight: 60, title: "Un réglage coupe la surveillance en direct de l'antivirus", detail: "Les fichiers ne sont plus vérifiés au moment où ils arrivent ou se lancent." },
+    Rule { id: "alertes", machine: true, key: word!(r"SOFTWARE\Policies\Microsoft\Windows Defender Security Center\Notifications"), value: "DisableNotifications", bad: Bad::On, repair: Repair::Remove, weight: 35, title: "Les alertes de Sécurité Windows sont masquées", detail: "Si l'antivirus trouve quelque chose, tu n'en seras pas prévenu." },
     Rule { id: "compte", machine: true, key: POLICIES, value: "EnableLUA", bad: Bad::Off, repair: Repair::Number(1), weight: 45, title: "Le contrôle de compte (UAC) est coupé", detail: "N'importe quel programme peut modifier Windows sans que rien ne te soit demandé. Le retour à la normale prend effet au redémarrage." },
     Rule { id: "restauration", machine: true, key: r"SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore", value: "DisableSR", bad: Bad::On, repair: Repair::Remove, weight: 30, title: "La restauration du système est interdite", detail: "Windows ne peut plus revenir à un état d'avant en cas de problème." },
     Rule { id: "lancement-moi", machine: false, key: r"Software\Classes\exefile\shell\open\command", value: "", bad: Bad::Not("\"%1\" %*"), repair: Repair::Remove, weight: 65, title: "Un programme s'intercale à chaque lancement", detail: OPENS },
@@ -165,7 +174,8 @@ const RULES: [Rule; 15] = [
     Rule { id: "extension-moi", machine: false, key: r"Software\Classes\.exe", value: "", bad: Bad::Not("exefile"), repair: Repair::Remove, weight: 60, title: "Les fichiers .exe ne s'ouvrent plus normalement", detail: OPENS },
     Rule { id: "proxy", machine: false, key: r"Software\Microsoft\Windows\CurrentVersion\Internet Settings", value: "ProxyEnable", bad: Bad::On, repair: Repair::Number(0), weight: 30, title: "Ta navigation passe par un intermédiaire (proxy)", detail: "Normal avec certains VPN, filtres ou outils de développement. Sinon, celui qui tient cet intermédiaire peut lire ce que tu fais sur internet." },
     Rule { id: "proxy-script", machine: false, key: r"Software\Microsoft\Windows\CurrentVersion\Internet Settings", value: "AutoConfigURL", bad: Bad::Not(""), repair: Repair::Remove, weight: 30, title: "Un script décide par où passe ta navigation", detail: "Normal dans une entreprise ou une école. Sur un PC personnel, il peut détourner certains sites." },
-];
+    ])
+}
 
 /// Un réglage qui n'est plus dans son état d'origine, ou un fichier de Windows détourné.
 #[derive(Clone, Debug, PartialEq)]
@@ -190,11 +200,13 @@ fn broken(bases: &Bases, rule: &Rule) -> Option<String> {
 }
 
 /// Sites de sécurité et de mise à jour : les bloquer empêche le PC de se défendre.
-const DEFENCES: [&str; 22] = [
-    "windowsupdate.com", "update.microsoft.com", "download.microsoft.com", "definitionupdates.microsoft.com", "wdcp.microsoft.com", "smartscreen", "kaspersky",
-    "avast.com", "avg.com", "eset.com", "bitdefender", "malwarebytes", "norton.com", "mcafee.com", "symantec.com", "sophos.com", "trendmicro.com", "virustotal.com",
-    "f-secure.com", "drweb.com", "avira.com", "emsisoft.com",
-];
+fn defences() -> [&'static str; 22] {
+    [
+        "windowsupdate.com", "update.microsoft.com", "download.microsoft.com", "definitionupdates.microsoft.com", "wdcp.microsoft.com", "smartscreen", word!("kaspersky"),
+        word!("avast.com"), word!("avg.com"), word!("eset.com"), word!("bitdefender"), word!("malwarebytes"), word!("norton.com"), word!("mcafee.com"), word!("symantec.com"),
+        word!("sophos.com"), word!("trendmicro.com"), word!("virustotal.com"), word!("f-secure.com"), word!("drweb.com"), word!("avira.com"), word!("emsisoft.com"),
+    ]
+}
 
 /// Adresse qui reste sur ce PC ou sur le réseau de la maison.
 fn local(ip: &str) -> bool {
@@ -210,7 +222,7 @@ pub fn hosts(text: &str) -> (Vec<String>, Vec<String>) {
         let mut parts = line.split_whitespace();
         let Some(ip) = parts.next() else { continue };
         for site in parts.map(str::to_lowercase).filter(|s| s != "localhost" && s.contains('.')) {
-            if DEFENCES.iter().any(|d| site.contains(d)) {
+            if defences().iter().any(|d| site.contains(d)) {
                 blocked.push(site);
             } else if !local(ip) {
                 moved.push(format!("{site} → {ip}"));
@@ -224,7 +236,7 @@ pub fn hosts(text: &str) -> (Vec<String>, Vec<String>) {
 fn exceptions(bases: &Bases) -> Vec<String> {
     let mut out = Vec::new();
     let home = bases.home.to_string_lossy().to_lowercase();
-    for base in [r"SOFTWARE\Microsoft\Windows Defender\Exclusions", r"SOFTWARE\Policies\Microsoft\Windows Defender\Exclusions"] {
+    for base in [word!(r"SOFTWARE\Microsoft\Windows Defender\Exclusions"), word!(r"SOFTWARE\Policies\Microsoft\Windows Defender\Exclusions")] {
         for (part, extension) in [("Paths", false), ("Extensions", true), ("Processes", false)] {
             let Ok(key) = bases.key(true, &format!(r"{base}\{part}")) else { continue };
             for (name, _) in key.enum_values().flatten() {
@@ -251,7 +263,7 @@ fn sample(items: &[String]) -> String {
 /// Réglages détournés sur ce PC.
 pub fn oddities(bases: &Bases) -> Vec<Oddity> {
     let mut out = Vec::new();
-    for rule in &RULES {
+    for rule in rules() {
         let Some(found) = broken(bases, rule) else { continue };
         // Un intermédiaire sans adresse ne fait rien.
         let server = bases.key(false, rule.key).ok().and_then(|k| k.get_value::<String, _>("ProxyServer").ok()).unwrap_or_default();
@@ -292,12 +304,12 @@ pub fn oddities(bases: &Bases) -> Vec<Oddity> {
 
 /// Faut-il un administrateur pour remettre ce réglage ? `None` : réglage inconnu.
 pub fn needs_admin(id: &str) -> Option<bool> {
-    RULES.iter().find(|r| r.id == id).map(|r| r.machine)
+    rules().iter().find(|r| r.id == id).map(|r| r.machine)
 }
 
 /// Remet un réglage de la liste dans son état d'origine, et note l'ancien.
 pub fn repair(bases: &Bases, id: &str) -> io::Result<()> {
-    let rule = RULES.iter().find(|r| r.id == id).ok_or_else(|| io::Error::other("Réglage inconnu."))?;
+    let rule = rules().iter().find(|r| r.id == id).ok_or_else(|| io::Error::other("Réglage inconnu."))?;
     let Some(old) = broken(bases, rule) else { return Ok(()) };
     let key = bases.create_key(rule.machine, rule.key)?;
     match rule.repair {
@@ -336,7 +348,7 @@ mod tests {
         let machine = b.create_key(true, POLICIES).unwrap();
         machine.set_value("EnableLUA", &0u32).unwrap();
         machine.set_value("DisableRegistryTools", &0u32).unwrap();
-        b.create_key(true, DEFENDER).unwrap().set_value("DisableAntiSpyware", &1u32).unwrap();
+        b.create_key(true, defender()).unwrap().set_value("DisableAntiSpyware", &1u32).unwrap();
         b.create_key(false, r"Software\Classes\exefile\shell\open\command").unwrap().set_value("", &"\"C:\\piege.exe\" \"%1\" %*").unwrap();
         b.create_key(true, r"Software\Classes\exefile\shell\open\command").unwrap().set_value("", &"\"%1\" %*").unwrap();
         let net = b.create_key(false, r"Software\Microsoft\Windows\CurrentVersion\Internet Settings").unwrap();

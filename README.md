@@ -1,6 +1,6 @@
 # Optimiseur
 
-Un nettoyeur gratuit pour Windows 10 et 11, écrit en Rust, avec une analyse de sécurité. Il montre tout avant d'effacer.
+Un nettoyeur gratuit pour Windows 10 et 11, écrit en Rust, avec son propre moteur d'analyse de sécurité. Il montre tout avant d'effacer.
 
 **[Le site](https://explorateur-app.github.io/optimiseur/)** · **[Télécharger Optimiseur-Setup.exe](https://github.com/explorateur-app/optimiseur/releases/latest/download/Optimiseur-Setup.exe)**
 
@@ -9,7 +9,7 @@ Un nettoyeur gratuit pour Windows 10 et 11, écrit en Rust, avec une analyse de 
 ## Ce qu'il fait
 
 - **Nettoyage** : fichiers temporaires, caches des navigateurs et des logiciels, rapports de plantage, restes de mises à jour de Windows. En option : corbeille, caches de jeux et de développement.
-- **Sécurité** : analyse rapide, complète ou d'un dossier. Chaque fichier est montré à l'antivirus du PC, puis jugé sur des indices expliqués un par un. Quarantaine réversible.
+- **Sécurité** : analyse rapide, complète ou d'un dossier, par un moteur indépendant : 3 406 signatures publiques de virus connus, et des centaines de traits qui trahissent un piège inconnu, expliqués un par un. Quarantaine réversible.
 - **Ce qui a grossi** : pèse tous les dossiers et nomme ceux qui ont pris de la place depuis 7 jours, 30 jours ou la pesée précédente.
 - **Démarrage** : coupe ou rallume ce qui se lance avec Windows, avec la mémoire que ça prend.
 - **Gros fichiers** de plus de 100 Mo et **doublons** de plus de 1 Mo, comparés par leur contenu.
@@ -21,20 +21,40 @@ Un nettoyeur gratuit pour Windows 10 et 11, écrit en Rust, avec une analyse de 
 - Vider la mémoire : Windows s'en sert pour aller plus vite.
 - Nettoyer le registre : le gain ne se mesure pas, le risque si.
 - Promettre des FPS.
-- Remplacer ton antivirus : l'analyse s'ajoute à lui, garde-le allumé.
+- Remplacer ton antivirus : l'analyse se lance quand tu le demandes, lui surveille en continu. Garde-le allumé.
 - Se connecter à internet.
 
 ## L'analyse de sécurité
 
-- Chaque fichier est montré au moteur de l'antivirus du PC, par la porte que Windows prévoit pour ça (AMSI). Optimiseur n'a pas sa propre base de virus : celle de ton antivirus est tenue à jour par son éditeur.
-- S'y ajoutent des indices, lisibles dans [`src/clues.rs`](src/clues.rs) : double extension, nom volé à Windows, programme caché derrière une extension d'image, signature cassée, fichier gonflé de vide, script qui télécharge en cachette, raccourci piégé.
+Le moteur est celui d'Optimiseur. Chaque fichier est lu une seule fois, et jugé sur trois choses.
+
+- **Les signatures** ([`src/sigs.rs`](src/sigs.rs)) : 3 406 règles YARA publiques, celles de [ReversingLabs](https://github.com/reversinglabs/reversinglabs-yara-rules) et d'[Elastic](https://github.com/elastic/protections-artifacts), lues par [YARA-X](https://github.com/VirusTotal/yara-x). Chacune décrit un virus, un outil d'attaque, un pilote vulnérable ou un certificat volé. Elles voyagent dans le programme : rien n'est téléchargé, leur âge est celui de la version installée.
+- **Les marques** ([`src/marks.rs`](src/marks.rs)) : environ 700 chaînes que les programmes malveillants ont en commun (les cachettes des navigateurs que visent les voleurs de mots de passe, les commandes qui effacent les sauvegardes, les bassins de minage, les outils d'attaque…), cherchées toutes ensemble en une seule passe.
+- **Les indices** ([`src/clues.rs`](src/clues.rs)) : des règles qui combinent ces marques et ce que le fichier laisse voir de lui. Double extension, nom volé à Windows, programme caché derrière une extension d'image, signature cassée, fichier gonflé de vide, script qui télécharge en cachette, raccourci piégé, macro qui se lance toute seule. Chaque indice a un poids et une phrase qui l'explique ; une tromperie ou un indice fort est nécessaire pour dire « dangereux ».
+
+Et aussi :
+
+- Ce qu'un fichier transporte est jugé sans rien déballer sur le disque ([`src/zip.rs`](src/zip.rs), [`src/office.rs`](src/office.rs)) : archives zip et jar (programmes, scripts, raccourcis et documents à macro rangés dedans), documents Office et leurs macros, images de disque.
 - Tout ce qui se lance tout seul est examiné ([`src/launch.rs`](src/launch.rs)) : registre, dossier Démarrage, tâches planifiées, services, pilotes.
 - Quinze réglages de Windows souvent détournés sont vérifiés et peuvent être remis d'origine ([`src/guard.rs`](src/guard.rs)).
 - L'analyse ne modifie rien. La quarantaine garde une copie brouillée du fichier, que tu peux remettre à sa place ([`src/vault.rs`](src/vault.rs)).
-- L'analyse rapide retient les fichiers vérifiés qui n'ont pas changé et ne les rouvre qu'un jour sur sept ([`src/memo.rs`](src/memo.rs)). L'analyse complète rouvre tout.
-- Les signatures des programmes sont vérifiées sans connexion. Seul le bouton « Chercher sur VirusTotal » ouvre ton navigateur, sur l'empreinte du fichier.
+- Un fichier déjà vérifié qui n'a pas changé n'est pas rouvert ([`src/memo.rs`](src/memo.rs)) : la deuxième analyse d'un même dossier prend quelques secondes. « Tout relire » repart de zéro.
+- L'antivirus du PC n'est pas sur le chemin. Il donne seulement un deuxième avis sur les fichiers que l'analyse signale, et cela se coupe d'un interrupteur.
+- Les signatures d'éditeur des programmes sont vérifiées sans connexion. Seul le bouton « Chercher sur VirusTotal » ouvre ton navigateur, sur l'empreinte du fichier.
 
-Ses limites : pas de surveillance en continu, pas d'étude du comportement d'un programme, seuls les 32 premiers Mo d'un fichier sont montrés au moteur, et une archive protégée par un mot de passe reste fermée.
+### Vitesse
+
+Mesure sur un PC portable (i5-11400H, SSD NVMe) : `C:\Program Files (x86)`, 139 000 fichiers dont 16 500 programmes examinés (10,8 Go), en **26 à 43 secondes**, selon que Windows a déjà ces fichiers en mémoire ou non. L'analyse personnalisée de Microsoft Defender sur le même dossier : 438 secondes. Un deuxième passage, grâce à la mémoire : 3 secondes.
+
+La vitesse vient de trois choses : n'ouvrir que ce qui peut être dangereux, lire chaque fichier une seule fois sur tous les cœurs du processeur, et ne pas rouvrir ce qui n'a pas changé. Elle a un plancher : Windows revérifie lui-même chaque fichier qu'un programme ouvre, et Optimiseur ne demande jamais d'en être dispensé.
+
+### Ses limites
+
+- Pas de surveillance en continu, pas d'étude du comportement d'un programme qui tourne.
+- Des milliers de signatures, pas les millions d'un antivirus, et elles vieillissent jusqu'à la version suivante.
+- Les règles ont été réglées sur un vrai PC (1,5 million de fichiers croisés, 160 000 programmes, scripts et documents examinés) pour ne pas crier au loup. Le moteur n'a pas été mesuré sur une collection de vrais virus : aucun taux de détection n'est annoncé.
+- Seuls les 32 premiers Mo d'un fichier passent devant les signatures ; au-delà, seule la fin du fichier est encore lue, pour les marques.
+- Les archives .rar, .7z et .cab, une archive rangée dans une autre et une archive protégée par un mot de passe restent fermées.
 
 ## Ce qui protège tes fichiers
 
@@ -61,8 +81,15 @@ Il faut Rust stable et les outils C++ de Visual Studio. Renommé avec « setup �
 
 - `cargo test --lib` : les tests. Ils travaillent dans un dossier d'essai, jamais sur le PC.
 - `examples/essai.rs` : pilote l'interface en mémoire, sans fenêtre, et enregistre des captures.
+- `examples/analyse.rs` : l'analyse en ligne de commande, pour mesurer (`analyse dossier <chemin>`).
 - `OPTIMISEUR_RACINE=<dossier>`, en développement : travaille sur un faux PC contenu dans ce dossier.
 
-## Licence
+Les signatures sont dans [`signatures/`](signatures) : `regles.bin` (les règles d'origine) et `compile.bin` (les mêmes, compilées). Les deux sont brouillés, comme les marques dans le code : en clair, un antivirus prendrait le dépôt et le programme pour ce qu'ils décrivent. `signatures/recolte.py` refait `regles.bin` depuis les dépôts d'origine (les versions utilisées sont dans `sources.json`), et `cargo run --example signatures` refait `compile.bin`.
 
-[MIT](LICENSE). Projet indépendant, sans lien avec Microsoft. Polices du site : Bricolage Grotesque et Instrument Sans (SIL Open Font License).
+## Licences
+
+Le code d'Optimiseur est sous licence [MIT](LICENSE). Projet indépendant, sans lien avec Microsoft.
+
+Les signatures gardent la licence de leurs auteurs : ReversingLabs ([MIT](signatures/LICENCE-ReversingLabs.txt)) et Elastic ([Elastic License 2.0](signatures/LICENCE-Elastic.txt)). Le moteur YARA-X est sous licence [BSD-3-Clause](signatures/LICENCE-YARA-X.txt). Le bouton « Licences » de l'onglet Sécurité montre ces mêmes textes, et [`LICENCES-TIERS.md`](LICENCES-TIERS.md) liste toutes les bibliothèques Rust utilisées.
+
+Polices du site : Bricolage Grotesque et Instrument Sans (SIL Open Font License).

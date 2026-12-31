@@ -3,7 +3,7 @@
 //! L'analyse ne modifie rien. Ensuite, rien ne part sans un clic, et ce qui part va en
 //! quarantaine, d'où tout se remet à sa place.
 
-use crate::app::{App, FOLDER, FORGET, FULL, MAIN, Msg, STOP, Tab};
+use crate::app::{App, FOLDER, FORGET, FULL, LICENCES, MAIN, Msg, REREAD, SECOND, STOP, Tab};
 use crate::base::Root;
 use crate::clues::Level;
 use crate::format::{self, count, plural, size};
@@ -11,7 +11,7 @@ use crate::gfx::{Align, Color, Font, Gfx, Rect, Shade};
 use crate::guard::{self, Shield, State};
 use crate::launch::Origin;
 use crate::paint::utf16;
-use crate::scan::{self, Finding, Plan, Progress, Report};
+use crate::scan::{self, Finding, Options, Plan, Progress, Report};
 use crate::trust::Trust;
 use crate::ui::{Act, Cursor, Tone};
 use crate::vault::{Held, Vault};
@@ -81,13 +81,13 @@ pub struct Secure {
 }
 
 const LEVELS: [(Level, &str, &str); 3] = [
-    (Level::Danger, "Dangereux", "Reconnu comme dangereux par l'antivirus de ton PC."),
+    (Level::Danger, "Dangereux", "Reconnu par une signature, ou trahi par tout ce qu'il sait faire."),
     (Level::Suspect, "Suspect", "Plusieurs indices de piège. À regarder de près."),
     (Level::Check, "À vérifier", "Un indice isolé, souvent sans gravité. À toi de voir."),
 ];
 
-const INTRO: &str = "L'analyse rapide regarde là où les virus arrivent et s'accrochent : téléchargements, bureau, programmes ouverts, tout ce qui se lance tout seul. Elle ne modifie rien. La première dure quelques minutes, les suivantes ne rouvrent que ce qui a changé.";
-const HONEST: &str = "Cette analyse s'ajoute à l'antivirus de ton PC, elle ne le remplace pas : garde-le allumé. Elle lui montre chaque fichier, et cherche en plus ce qui se déguise, se cache ou s'accroche au démarrage. Un programme honnête peut être signalé : dans le doute, mets-le en quarantaine, tu pourras toujours le remettre.";
+const INTRO: &str = "L'analyse rapide regarde là où les virus arrivent et s'accrochent : téléchargements, bureau, programmes ouverts, tout ce qui se lance tout seul. Le moteur est celui de l'Optimiseur : des milliers de signatures de virus connus, et la reconnaissance de ce qu'un programme sait faire. Elle ne modifie rien, et ne rouvre jamais un fichier déjà vérifié qui n'a pas changé.";
+const HONEST: &str = "Cette analyse se lance quand tu le demandes : elle ne surveille pas ton PC en continu, garde donc ton antivirus allumé. Sa liste de signatures a l'âge de cette version de l'Optimiseur et ne connaît pas tous les virus du monde ; ce qu'elle ne connaît pas, elle le juge à ses traits, et peut se tromper dans les deux sens. Un programme honnête peut être signalé : dans le doute, mets-le en quarantaine, tu pourras toujours le remettre.";
 
 fn plan_name(plan: &Plan) -> &'static str {
     match plan {
@@ -171,16 +171,22 @@ impl App {
     }
 
     pub fn guard_scan(&mut self, plan: Plan) {
+        self.guard_scan_with(plan, false);
+    }
+
+    /// `again` : rouvre aussi les fichiers déjà vérifiés qui n'ont pas changé.
+    fn guard_scan_with(&mut self, plan: Plan, again: bool) {
         if self.secure.run.is_some() {
             return;
         }
+        let options = Options { second: self.s.second, again };
         let run = Run { plan: plan.clone(), stop: Arc::default(), progress: Arc::default() };
         let (stop, progress) = (run.stop.clone(), run.progress.clone());
         let s = &mut self.secure;
         (s.run, s.report, s.open, s.armed, s.vault) = (Some(run), None, None, None, false);
         s.cut.clear();
         self.scroll[Tab::Guard as usize] = 0.0;
-        self.work(move |bases, send| send(Msg::Report(Box::new(scan::run(bases, plan, &Vault::here(), &stop, &progress)))));
+        self.work(move |bases, send| send(Msg::Report(Box::new(scan::run(bases, plan, options, &Vault::here(), &stop, &progress)))));
         self.redraw();
     }
 
@@ -198,6 +204,23 @@ impl App {
                 self.secure.picking = true;
                 let owner = self.window.0 as isize;
                 self.work(move |_, send| send(Msg::Picked(shell::pick_folder(HWND(owner as *mut _), "Choisis le dossier à analyser"))));
+            }
+            SECOND => {
+                self.s.second = !self.s.second;
+                self.save();
+            }
+            REREAD => {
+                if let Some(plan) = self.secure.report.as_ref().map(|r| r.plan.clone()) {
+                    self.guard_scan_with(plan, true);
+                }
+            }
+            LICENCES => {
+                let file = crate::settings::data_dir().join("licences-des-signatures.txt");
+                let text: String = crate::sigs::LICENCES.iter().map(|(name, text)| format!("{name}\r\n{}\r\n\r\n{}\r\n\r\n\r\n", "=".repeat(name.chars().count()), text.replace("\r\n", "\n").replace('\n', "\r\n"))).collect();
+                match std::fs::create_dir_all(crate::settings::data_dir()).and_then(|()| std::fs::write(&file, text)) {
+                    Ok(()) => self.opens(&file.display().to_string()),
+                    Err(e) => self.toast(&format!("Impossible d'écrire le texte des licences : {e}"), true),
+                }
             }
             FORGET => {
                 let n = Vault::here().forget_trusted();
@@ -450,7 +473,7 @@ impl App {
             let n = self.secure.held.len();
             return format!("{} : {} plus se lancer, et tout se remet à sa place.", plural(n, "fichier isolé", "fichiers isolés"), if n > 1 { "ils ne peuvent" } else { "il ne peut" });
         }
-        "Cherche les virus avec l'antivirus de ton PC, et ce qui se déguise ou s'accroche au démarrage.".into()
+        "Cherche les virus avec son propre moteur, et ce qui se déguise ou s'accroche au démarrage.".into()
     }
 
     /// Nombre de trouvailles en attente, pour la colonne de gauche.
@@ -511,11 +534,11 @@ impl App {
             }
             let detail = format!("{} croisés, {} examinés ({})", plural(seen as usize, "fichier", "fichiers"), count(checked), size(bytes));
             g.text(&detail, step.shift(0.0, 22.0), Font::Small, t.soft, Align::Left);
-            // Un fichier qui fait attendre est nommé : l'analyse n'est pas figée, l'antivirus le relit.
+            // Un fichier qui fait attendre est nommé : l'analyse n'est pas figée.
             let place = match p.slowest().filter(|s| s.2 >= 2.0) {
                 Some((path, bytes, wait)) => {
                     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    format!("{name} ({}) : l'antivirus du PC le lit en entier, depuis {}", size(bytes), took(wait))
+                    format!("{name} ({}) : en cours d'examen depuis {}", size(bytes), took(wait))
                 }
                 None => p.place.lock().map(|p| p.clone()).unwrap_or_default(),
             };
@@ -724,8 +747,11 @@ impl App {
             *y += g.paragraph(&utf16(text), Rect::new(r.x + 4.0, *y, r.w - 8.0, 120.0), Font::Small, c, Align::Left) + 8.0;
         };
         if let Some(rep) = self.secure.report.as_deref() {
-            if !rep.engine_on {
-                line(g, &mut y, &format!("{} n'a pas répondu pendant l'analyse : seuls nos propres indices ont servi. Vérifie que ta protection est allumée.", rep.engine), t.warn);
+            if rep.signatures == 0 {
+                line(g, &mut y, "La liste de signatures n'a pas pu être chargée : cette analyse n'a jugé les fichiers que sur leurs traits. Réinstalle l'Optimiseur.", t.warn);
+            }
+            if rep.mute {
+                line(g, &mut y, &format!("{} n'a pas répondu quand un deuxième avis lui a été demandé. L'analyse ne dépend pas de lui, mais vérifie que ta protection est allumée.", rep.engine), t.warn);
             }
             let mut stats = format!("{} du {} : {} croisés, {} examinés ({}) en {}", plan_name(&rep.plan), format::full_date(rep.when), plural(rep.seen as usize, "fichier", "fichiers"), count(rep.checked), size(rep.bytes), took(rep.seconds));
             if rep.launches > 0 {
@@ -735,16 +761,27 @@ impl App {
             if rep.unread > 0 {
                 stats += &format!(" Windows n'a pas laissé lire {}.", plural(rep.unread as usize, "fichier", "fichiers"));
             }
-            if rep.kept > 0 {
-                stats += &format!(" {} : pas rouverts cette fois.", plural(rep.kept as usize, "fichier déjà vérifié n'a pas changé", "fichiers déjà vérifiés n'ont pas changé"));
-            }
             if rep.slow > 0 {
-                stats += &format!(" {} sans réponse de {} : jugés sur nos seuls contrôles.", plural(rep.slow as usize, "fichier est resté", "fichiers sont restés"), rep.engine);
+                stats += &format!(" {} devant les signatures : jugés sur leurs seuls traits.", plural(rep.slow as usize, "fichier a mis trop longtemps", "fichiers ont mis trop longtemps"));
+            }
+            if rep.asked > 0 {
+                stats += &format!(" Deuxième avis demandé à {} sur {} : {}.", rep.engine, plural(rep.asked as usize, "fichier signalé", "fichiers signalés"), match rep.agreed {
+                    0 => "il n'en reconnaît aucun".to_owned(),
+                    n => format!("il en reconnaît {n}"),
+                });
             }
             if rep.stopped {
                 stats += " Analyse arrêtée avant la fin.";
             }
             line(g, &mut y, &stats, t.faint);
+            if rep.kept > 0 && self.secure.run.is_none() {
+                let label = "Tout relire";
+                let w = self.ui.button_width(g, None, label);
+                let text = format!("{} : pas rouverts cette fois.", plural(rep.kept as usize, "fichier déjà vérifié n'a pas changé", "fichiers déjà vérifiés n'ont pas changé"));
+                g.text(&text, Rect::new(r.x + 4.0, y, r.w - w - 20.0, 32.0), Font::Small, t.faint, Align::Left);
+                self.ui.button(g, Rect::new(r.right() - w, y, w, 32.0), None, label, Act::Button(REREAD), Tone::Plain);
+                y += 40.0;
+            }
             if rep.ignored > 0 {
                 let label = "Ne plus rien ignorer";
                 let w = self.ui.button_width(g, None, label);
@@ -753,6 +790,19 @@ impl App {
                 y += 40.0;
             }
         }
+        // Le deuxième avis : un interrupteur, et ce qu'il fait au juste.
+        let name = self.secure.report.as_ref().map(|r| r.engine.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| "l'antivirus du PC".into());
+        let row = Rect::new(r.x + 4.0, y, r.w - 8.0, 44.0);
+        self.ui.switch(g, Rect::new(row.right() - 40.0, row.y + 6.0, 40.0, 22.0), Act::Button(SECOND), self.s.second);
+        g.text(&format!("Deuxième avis de {name}"), Rect::new(row.x, row.y, row.w - 60.0, 20.0), Font::SmallStrong, t.soft, Align::Left);
+        g.text("Seuls les fichiers que l'analyse signale lui sont montrés. Coupé, l'analyse ne lui demande rien.", Rect::new(row.x, row.y + 20.0, row.w - 60.0, 18.0), Font::Caption, t.faint, Align::Left);
+        y += 52.0;
+        let label = "Licences";
+        let w = self.ui.button_width(g, None, label);
+        let lists = format!("{} : listes publiques de ReversingLabs (licence MIT) et d'Elastic (Elastic License 2.0), lues par YARA-X.", plural(crate::sigs::count(), "signature", "signatures"));
+        g.text(&lists, Rect::new(r.x + 4.0, y, r.w - w - 20.0, 32.0), Font::Caption, t.faint, Align::Left);
+        self.ui.button(g, Rect::new(r.right() - w, y, w, 32.0), None, label, Act::Button(LICENCES), Tone::Plain);
+        y += 44.0;
         line(g, &mut y, HONEST, t.faint);
         y
     }

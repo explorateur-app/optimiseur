@@ -79,16 +79,20 @@ const DEBUGGERS32: &str = r"Software\WOW6432Node\Microsoft\Windows NT\CurrentVer
 const SERVICES: &str = r"SYSTEM\CurrentControlSet\Services";
 const FOLDER: &str = r"Microsoft\Windows\Start Menu\Programs\Startup";
 
-const RUNS: [(bool, &str, Origin); 8] = [
+/// Les clés qui lancent un programme à chaque ouverture de session. Les plus prisées des virus
+/// sont brouillées dans le programme, comme tout ce que le scanner cherche.
+fn runs() -> [(bool, &'static str, Origin); 8] {
+    [
     (false, r"Software\Microsoft\Windows\CurrentVersion\Run", Origin::Run(Source::User)),
     (true, r"Software\Microsoft\Windows\CurrentVersion\Run", Origin::Run(Source::Machine)),
     (true, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run", Origin::Run(Source::Machine32)),
     (false, r"Software\Microsoft\Windows\CurrentVersion\RunOnce", Origin::Once),
     (true, r"Software\Microsoft\Windows\CurrentVersion\RunOnce", Origin::Once),
     (true, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce", Origin::Once),
-    (false, r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run", Origin::Policy),
-    (true, r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run", Origin::Policy),
-];
+    (false, crate::word!(r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run"), Origin::Policy),
+    (true, crate::word!(r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run"), Origin::Policy),
+    ]
+}
 
 /// Coupe des arguments aux espaces, sauf entre guillemets.
 pub fn words(args: &str) -> Vec<String> {
@@ -182,7 +186,7 @@ fn text(bases: &Bases, machine: bool, path: &str, value: &str) -> Option<String>
 }
 
 fn registry(bases: &Bases, out: &mut Vec<Entry>) {
-    for (machine, path, origin) in RUNS {
+    for (machine, path, origin) in runs() {
         let Ok(key) = bases.key(machine, path) else { continue };
         for (name, _) in key.enum_values().flatten() {
             if let Some(command) = key.get_value::<String, _>(&name).ok().filter(|c| !c.trim().is_empty()) {
@@ -222,11 +226,12 @@ fn registry(bases: &Bases, out: &mut Vec<Entry>) {
     }
     for path in [NT_WINDOWS, NT_WINDOWS32] {
         let Ok(key) = bases.key(true, path) else { continue };
-        if key.get_value::<u32, _>("LoadAppInit_DLLs").unwrap_or(0) == 0 {
+        let init = crate::word!("AppInit_DLLs");
+        if key.get_value::<u32, _>(crate::word!("LoadAppInit_DLLs")).unwrap_or(0) == 0 {
             continue;
         }
-        for dll in key.get_value::<String, _>("AppInit_DLLs").unwrap_or_default().split([',', ' ']).filter(|d| !d.is_empty()) {
-            out.push(entry(Origin::AppInit, "AppInit_DLLs", dll, bases));
+        for dll in key.get_value::<String, _>(init).unwrap_or_default().split([',', ' ']).filter(|d| !d.is_empty()) {
+            out.push(entry(Origin::AppInit, init, dll, bases));
         }
     }
     for machine in [false, true] {
@@ -405,10 +410,10 @@ mod tests {
             std::fs::write(tools.join(name), "").unwrap();
         }
         let at = |name: &str| tools.join(name).display().to_string();
-        b.create_key(false, RUNS[0].1).unwrap().set_value("Truc", &format!("\"{}\" --discret", at("truc.exe"))).unwrap();
-        b.create_key(true, RUNS[1].1).unwrap().set_value("Charge", &format!("rundll32.exe \"{}\",Start", at("piege.dll"))).unwrap();
-        b.create_key(false, RUNS[3].1).unwrap().set_value("Une fois", &"cmd.exe /c echo").unwrap();
-        b.create_key(false, RUNS[0].1).unwrap().set_value("Vide", &"  ").unwrap();
+        b.create_key(false, runs()[0].1).unwrap().set_value("Truc", &format!("\"{}\" --discret", at("truc.exe"))).unwrap();
+        b.create_key(true, runs()[1].1).unwrap().set_value("Charge", &format!("rundll32.exe \"{}\",Start", at("piege.dll"))).unwrap();
+        b.create_key(false, runs()[3].1).unwrap().set_value("Une fois", &"cmd.exe /c echo").unwrap();
+        b.create_key(false, runs()[0].1).unwrap().set_value("Vide", &"  ").unwrap();
         let logon = b.create_key(true, WINLOGON).unwrap();
         logon.set_value("Shell", &format!("explorer.exe, {}", at("espion.exe"))).unwrap();
         // Windows écrit ses propres chemins tantôt en majuscules, tantôt non.

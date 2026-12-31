@@ -16,7 +16,9 @@ pub mod integration;
 pub mod junk;
 pub mod launch;
 pub mod lnk;
+pub mod marks;
 pub mod memo;
+pub mod office;
 pub mod paint;
 pub mod pe;
 pub mod programs;
@@ -25,6 +27,7 @@ pub mod secure;
 pub mod settings;
 pub mod setup;
 pub mod shell;
+pub mod sigs;
 pub mod startup;
 pub mod system;
 pub mod theme;
@@ -33,6 +36,7 @@ pub mod ui;
 pub mod vault;
 pub mod wake;
 pub mod window;
+pub mod zip;
 
 /// Note un problème dans `erreurs.txt`, à côté des réglages.
 pub fn log(text: &str) {

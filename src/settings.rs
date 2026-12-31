@@ -14,6 +14,8 @@ pub struct Settings {
     /// Date de la dernière analyse de sécurité menée à son terme, et ce qu'elle avait signalé.
     pub scanned: i64,
     pub flagged: u32,
+    /// Demander un deuxième avis à l'antivirus du PC sur ce que l'analyse signale.
+    pub second: bool,
     /// Position et taille de la fenêtre, en pixels.
     pub window: Option<[i32; 4]>,
     pub maximized: bool,
@@ -21,7 +23,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { mode: Mode::Auto, accent: 0, freed: 0, last: 0, scanned: 0, flagged: 0, window: None, maximized: false }
+        Settings { mode: Mode::Auto, accent: 0, freed: 0, last: 0, scanned: 0, flagged: 0, second: true, window: None, maximized: false }
     }
 }
 
@@ -54,6 +56,7 @@ impl Settings {
                     (s.scanned, s.flagged) = (when.parse().unwrap_or(0), found.parse().unwrap_or(0));
                 }
                 "agrandie" => s.maximized = value == "1",
+                "avis" => s.second = value != "0",
                 "fenetre" => {
                     let v: Vec<i32> = value.split(',').filter_map(|n| n.parse().ok()).collect();
                     s.window = v.try_into().ok();
@@ -66,7 +69,7 @@ impl Settings {
 
     fn encode(&self) -> String {
         let mode = MODES.iter().position(|m| *m == self.mode).unwrap_or(0);
-        let mut o = format!("theme={mode}\naccent={}\nlibere={}\ndernier={}\nagrandie={}\n", self.accent, self.freed, self.last, self.maximized as u8);
+        let mut o = format!("theme={mode}\naccent={}\nlibere={}\ndernier={}\nagrandie={}\navis={}\n", self.accent, self.freed, self.last, self.maximized as u8, self.second as u8);
         if self.scanned > 0 {
             o += &format!("analyse={},{}\n", self.scanned, self.flagged);
         }
@@ -91,7 +94,8 @@ mod tests {
 
     #[test]
     fn round_trip_and_bad_values() {
-        let s = Settings { mode: Mode::Light, accent: 3, freed: 1 << 40, last: 12, scanned: 34, flagged: 2, window: Some([-5, 6, 900, 700]), maximized: true };
+        let s = Settings { mode: Mode::Light, accent: 3, freed: 1 << 40, last: 12, scanned: 34, flagged: 2, second: false, window: Some([-5, 6, 900, 700]), maximized: true };
+        assert!(Settings::parse("theme=1").second, "le deuxième avis est demandé tant qu'on ne l'a pas coupé");
         assert_eq!(Settings::parse(&s.encode()), s);
         assert_eq!(Settings::parse("theme=9\naccent=900\nfenetre=1,2\nlibere=x\nn'importe quoi").window, None);
     }

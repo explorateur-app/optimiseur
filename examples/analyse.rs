@@ -2,10 +2,14 @@
 //!
 //! `analyse lancements` : protections, réglages, ce qui se lance tout seul, programmes ouverts.
 //! `analyse dossier <chemin>` : un dossier et tout ce qu'il contient.
+//! `analyse fichier <chemin>` : un seul fichier, chaque étape chronométrée.
+//!
+//! `RELIRE=1` rouvre aussi les fichiers déjà vérifiés, `SANS_AVIS=1` ne demande rien à
+//! l'antivirus du PC, `MEMOIRE=<dossier>` range la mémoire de l'analyse ailleurs.
 
 use optimiseur::base::Bases;
 use optimiseur::clues::Level;
-use optimiseur::scan::{self, Plan, Progress};
+use optimiseur::scan::{self, Options, Plan, Progress};
 use optimiseur::vault::Vault;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
@@ -14,7 +18,8 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let bases = Bases::here();
     // Une liste « déclaré sûr » vide : l'essai voit tout, sans toucher à celle de l'utilisateur.
-    let vault = Vault::at(&std::env::temp_dir().join("optimiseur-analyse-vide"));
+    let vault = Vault::at(&std::env::var_os("MEMOIRE").map_or_else(|| std::env::temp_dir().join("optimiseur-analyse-vide"), Into::into));
+    let options = Options { second: std::env::var_os("SANS_AVIS").is_none(), again: std::env::var_os("RELIRE").is_some() };
     let (stop, progress) = (AtomicBool::new(false), Progress::default());
     // `LIMITE=<secondes>` : arrête l'analyse passé ce délai, et montre ce qu'elle a déjà vu.
     let limit: u64 = std::env::var("LIMITE").ok().and_then(|v| v.parse().ok()).unwrap_or(u64::MAX);
@@ -41,8 +46,8 @@ fn main() {
             }
         });
         let report = match (args.first().map(String::as_str), args.get(1)) {
-            (Some("lancements"), _) => Some(scan::run_parts(&bases, Plan::Quick, &vault, &stop, &progress, true, false)),
-            (Some("dossier"), Some(dir)) => Some(scan::run(&bases, Plan::Folder(dir.into()), &vault, &stop, &progress)),
+            (Some("lancements"), _) => Some(scan::run_parts(&bases, Plan::Quick, options, &vault, &stop, &progress, true, false)),
+            (Some("dossier"), Some(dir)) => Some(scan::run(&bases, Plan::Folder(dir.into()), options, &vault, &stop, &progress)),
             _ => None,
         };
         finished.store(true, Relaxed);
@@ -58,9 +63,12 @@ fn main() {
         println!("{:<20} {:?} : {}", s.title, s.state, s.detail);
     }
     println!(
-        "moteur : {} ({}), {} fichiers vus, {} examinés, {:.1} Mo lus, {} lancements, {} programmes ouverts, {} illisibles, {:.1} s",
+        "{} signatures ; deuxième avis de {} : {} demandés, {} reconnus{} ; {} fichiers vus, {} examinés, {:.1} Mo lus, {} lancements, {} programmes ouverts, {} illisibles, {:.1} s",
+        report.signatures,
         report.engine,
-        if report.engine_on { "répond" } else { "muet" },
+        report.asked,
+        report.agreed,
+        if report.mute { " (muet)" } else { "" },
         report.seen,
         report.checked,
         report.bytes as f64 / 1e6,
@@ -76,7 +84,7 @@ fn main() {
         println!("{} fichiers déjà vérifiés et inchangés, pas rouverts", report.kept);
     }
     if report.slow > 0 {
-        println!("{} fichiers restés sans réponse du moteur", report.slow);
+        println!("{} fichiers trop longs à passer devant les signatures", report.slow);
     }
     println!("{} dangereux, {} suspects, {} à vérifier", report.count(Level::Danger), report.count(Level::Suspect), report.count(Level::Check));
     for f in &report.findings {
@@ -105,26 +113,40 @@ fn one_file(path: &std::path::Path) {
     use std::time::Instant;
     let size = path.metadata().map_or(0, |m| m.len());
     println!("{} : {:.1} Mo", path.display(), size as f64 / 1e6);
-    let engine = optimiseur::engine::Engine::open(false);
-    for most in [1usize << 20, 8 << 20, optimiseur::engine::MOST] {
-        let t = Instant::now();
-        let mut data = Vec::new();
-        let _ = optimiseur::vault::open(path).map(|f| f.take(most as u64).read_to_end(&mut data));
-        let read = t.elapsed();
-        let t = Instant::now();
-        let verdict = engine.check(&data, path);
-        println!("  {:>5.1} Mo lus en {:>6.0} ms, moteur {:?} en {:>7.0} ms", data.len() as f64 / 1e6, read.as_secs_f64() * 1e3, verdict, t.elapsed().as_secs_f64() * 1e3);
-        if most == optimiseur::engine::MOST {
-            let t = Instant::now();
-            let parsed = optimiseur::pe::parse(&data, size);
-            let clues = parsed.as_ref().map_or(Vec::new(), |p| optimiseur::clues::program(p, size));
-            println!("  lecture du programme en {:.0} ms, {} indices : {:?}", t.elapsed().as_secs_f64() * 1e3, clues.len(), clues.iter().map(|c| (c.weight, c.text.as_str())).collect::<Vec<_>>());
+    let t = Instant::now();
+    let mut reader = optimiseur::sigs::Reader::open();
+    optimiseur::marks::warm();
+    println!("  moteur prêt en {:.0} ms ({} signatures)", t.elapsed().as_secs_f64() * 1e3, optimiseur::sigs::count());
+    let t = Instant::now();
+    let mut data = Vec::new();
+    let _ = optimiseur::vault::open(path).map(|f| f.take(optimiseur::engine::MOST as u64).read_to_end(&mut data));
+    println!("  {:.1} Mo lus en {:.0} ms", data.len() as f64 / 1e6, t.elapsed().as_secs_f64() * 1e3);
+    let t = Instant::now();
+    let known = reader.as_mut().and_then(|r| r.read(&data));
+    println!("  signatures en {:.0} ms : {known:?}", t.elapsed().as_secs_f64() * 1e3);
+    let t = Instant::now();
+    let hits = optimiseur::marks::Hits::of(&data);
+    let parsed = optimiseur::pe::parse(&data, size);
+    let body = match &parsed {
+        Some(p) => optimiseur::clues::Body::Program { dotnet: p.dotnet },
+        None => optimiseur::clues::Body::Script,
+    };
+    let mut clues = optimiseur::clues::content(&hits, body);
+    clues.extend(parsed.as_ref().map_or(Vec::new(), |p| optimiseur::clues::program(p, size)));
+    println!("  marques et indices en {:.0} ms :", t.elapsed().as_secs_f64() * 1e3);
+    for c in &clues {
+        println!("    {:>3} {}{}", c.weight, c.text, if c.trick { " (ruse)" } else { "" });
+    }
+    if std::env::var_os("MARQUES").is_some() {
+        for (kind, text) in hits.seen() {
+            println!("    {kind:?} : {text}");
+        }
+        for s in parsed.iter().flat_map(|p| &p.sections) {
+            println!("    morceau {:<10} {:>9} octets, désordre {:.2}{}", s.name, s.size, s.entropy, if s.code { ", code" } else { "" });
         }
     }
     let t = Instant::now();
     let sign = optimiseur::trust::of(path);
-    println!("  signature {:?} « {} » en {:.0} ms", sign.trust, sign.maker, t.elapsed().as_secs_f64() * 1e3);
-    let t = Instant::now();
-    let sha = optimiseur::vault::sha256(path).unwrap_or_default();
-    println!("  empreinte {}… en {:.0} ms", &sha[..sha.len().min(12)], t.elapsed().as_secs_f64() * 1e3);
+    println!("  signature d'éditeur {:?} « {} » en {:.0} ms", sign.trust, sign.maker, t.elapsed().as_secs_f64() * 1e3);
+    println!("  poids, signature d'éditeur comprise : {}", optimiseur::clues::rate(&clues, sign.trust));
 }
